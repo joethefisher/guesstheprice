@@ -1,74 +1,84 @@
 import { ImageResponse } from "next/og";
+import { LOGO_DATA_URI } from "@/lib/brand-logo-data";
 
 export const runtime = "edge";
 export const size = { width: 1200, height: 630 };
 export const contentType = "image/png";
 
+// B3 share/OG card: daylight sky, the logo, the hook, and the FOR SALE sign
+// with SOLD slapped across it, standing in a lawn band.
 export default function OgImage() {
+  const cells = "$???,???".split("");
   return new ImageResponse(
     (
       <div
         style={{
           width: 1200,
           height: 630,
-          background: "linear-gradient(135deg, #1A1A1A 0%, #2C2C2A 100%)",
+          background: "#E4F1FB",
           display: "flex",
-          flexDirection: "column",
-          alignItems: "flex-start",
-          justifyContent: "flex-end",
-          padding: "72px 80px",
           position: "relative",
+          padding: "64px 72px",
         }}
       >
-        {/* Diamond logo mark — matches Wordmark.tsx viewBox 0 0 28 28 */}
-        <svg className="mb-6"
-          width="52"
-          height="52"
-          viewBox="0 0 28 28"
-          fill="none"
- 
-        >
-          <path d="M3 6 L17 4 L25 14 L11 24 Z" fill="#F7F4EE" />
-          <circle cx="13" cy="9" r="1.6" fill="#1A1A1A" />
-        </svg>
-
-        <div
-          style={{
-            fontSize: "var(--text-display-xl)",
-            fontStyle: "italic",
-            color: "#F7F4EE",
-            fontFamily: "Georgia, serif",
-            fontWeight: 500,
-            lineHeight: 1,
-            letterSpacing: "-3px",
-            marginBottom: 24,
-          }}
-        >
-          pricetag
+        <div style={{ position: "absolute", left: 0, right: 0, bottom: 0, height: 70, background: "#58B368", display: "flex" }} />
+        <div style={{ display: "flex", flexDirection: "column", width: 560 }}>
+          {/* eslint-disable-next-line @next/next/no-img-element */}
+          <img src={LOGO_DATA_URI} width={250} height={180} alt="" />
+          <div style={{ marginTop: 28, fontSize: 64, lineHeight: 1.05, fontWeight: 800, color: "#16181D", letterSpacing: -1 }}>
+            Think you know what houses cost?
+          </div>
+          <div style={{ marginTop: 18, fontSize: 28, color: "#4F5B67" }}>Real homes. Real prices. guesstheprice.ai</div>
         </div>
-
-        <div
-          style={{
-            fontSize: "var(--text-2xl)",
-            color: "var(--paper-mute)",
-            fontFamily: "system-ui, sans-serif",
-            fontWeight: 400,
-          }}
-        >
-          Guess the price of real homes.
+        <div style={{ display: "flex", flexDirection: "column", alignItems: "flex-start", marginLeft: 40, marginTop: 70 }}>
+          <div style={{ width: 470, height: 12, background: "#FFFFFF", display: "flex" }} />
+          <div style={{ display: "flex", position: "relative", marginTop: 16, marginLeft: 30, background: "#D7263D", border: "4px solid #8E1424", borderRadius: 8, padding: 10 }}>
+            <div style={{ display: "flex", flexDirection: "column", alignItems: "center", border: "3px solid #FFF4DC", borderRadius: 4, padding: "12px 22px 20px" }}>
+              <div style={{ fontSize: 44, fontWeight: 800, color: "#FFF4DC", letterSpacing: 1 }}>FOR SALE</div>
+              <div style={{ display: "flex", marginTop: 12, background: "#16181D", padding: 8, borderRadius: 5 }}>
+                {cells.map((c, i) => (
+                  <div
+                    key={i}
+                    style={{
+                      display: "flex",
+                      alignItems: "center",
+                      justifyContent: "center",
+                      width: c === "," ? 18 : c === "$" ? 28 : 38,
+                      height: 62,
+                      marginLeft: i ? 3 : 0,
+                      background: "#23262D",
+                      borderRadius: 4,
+                      color: "#FFF4DC",
+                      fontSize: 46,
+                      fontWeight: 800,
+                    }}
+                  >
+                    {c}
+                  </div>
+                ))}
+              </div>
+            </div>
+            <div
+              style={{
+                position: "absolute",
+                left: -16,
+                top: 8,
+                display: "flex",
+                background: "#FFCE1F",
+                border: "3px solid #8E1424",
+                borderRadius: 4,
+                padding: "2px 22px",
+                fontSize: 48,
+                fontWeight: 900,
+                color: "#8E1424",
+                transform: "rotate(-9deg)",
+              }}
+            >
+              SOLD
+            </div>
+          </div>
+          <div style={{ position: "absolute", left: 0, top: 0, width: 14, height: 500, background: "#FFFFFF", display: "flex" }} />
         </div>
-
-        {/* Accent bar */}
-        <div
-          style={{
-            position: "absolute",
-            top: 0,
-            right: 0,
-            width: 8,
-            height: "100%",
-            background: "#FF5C39",
-          }}
-        />
       </div>
     ),
     { ...size }

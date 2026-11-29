@@ -116,7 +116,7 @@ export default function SignUpPage() {
               8 or more characters
             </span>
             <span className="text-sm font-medium text-flag">
-              Heads up: we don't have password recovery yet — write yours down.
+              Heads up: we don&apos;t have password recovery yet, so write yours down.
             </span>
           </div>
 

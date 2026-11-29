@@ -8,7 +8,7 @@
 import { Resend } from "resend";
 import { buildDailyNotificationEmail } from "./dailyNotification";
 
-const DEFAULT_FROM = "Pricetag <daily@guesstheprice.ai>";
+const DEFAULT_FROM = "Guess the Price <daily@guesstheprice.ai>";
 const SITE_URL = "https://guesstheprice.ai";
 
 // Resend's batch endpoint accepts up to 100 messages per call.

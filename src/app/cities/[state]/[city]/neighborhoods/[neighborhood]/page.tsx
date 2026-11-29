@@ -33,7 +33,7 @@ export async function generateStaticParams() {
 export async function generateMetadata({ params }: Props): Promise<Metadata> {
   const { state, city, neighborhood } = await params;
   const identity = await resolveNeighborhoodFromSlugs(state, city, neighborhood);
-  if (!identity) return { title: "Neighborhood not found — Pricetag" };
+  if (!identity) return { title: "Neighborhood not found | Guess the Price" };
 
   const stats = await getNeighborhoodStats(
     identity.city,
@@ -45,13 +45,13 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
     : "";
 
   return {
-    title: `${identity.neighborhood}, ${identity.city}, ${identity.state} home prices | Pricetag`,
+    title: `${identity.neighborhood}, ${identity.city}, ${identity.state} home prices | Guess the Price`,
     description: `Guess the price of real homes in ${identity.neighborhood}, ${identity.city}, ${identity.state}.${priceCopy} ${stats.listingCount} active listings.`,
     alternates: {
       canonical: `/cities/${stateSlug(identity.state)}/${citySlug(identity.city)}/neighborhoods/${neighborhoodSlug(identity.neighborhood)}`,
     },
     openGraph: {
-      title: `${identity.neighborhood}, ${identity.city}, ${identity.state} — Pricetag`,
+      title: `${identity.neighborhood}, ${identity.city}, ${identity.state} | Guess the Price`,
       description: `Real ${identity.neighborhood} homes. Guess the price.${priceCopy}`,
       url: `/cities/${stateSlug(identity.state)}/${citySlug(identity.city)}/neighborhoods/${neighborhoodSlug(identity.neighborhood)}`,
       type: "website",

@@ -1,4 +1,5 @@
 import { ImageResponse } from "next/og";
+import { LOGO_DATA_URI } from "@/lib/brand-logo-data";
 import { getAllCityCounts, getAllTargetCities, stateSlug } from "@/lib/city-data";
 
 // Per-state OG image. State-level shares (e.g. someone shares
@@ -8,7 +9,7 @@ import { getAllCityCounts, getAllTargetCities, stateSlug } from "@/lib/city-data
 export const runtime = "nodejs";
 export const size = { width: 1200, height: 630 };
 export const contentType = "image/png";
-export const alt = "Pricetag — guess this state's home prices";
+export const alt = "Guess the Price: guess this state's home prices";
 
 const STATE_NAMES: Record<string, string> = {
   AL: "Alabama", AK: "Alaska", AZ: "Arizona", AR: "Arkansas", CA: "California",
@@ -49,37 +50,32 @@ export default async function StateOgImage({ params }: Props) {
         style={{
           width: 1200,
           height: 630,
-          background: "linear-gradient(135deg, #1A1A1A 0%, #2C2C2A 100%)",
+          background: "#E4F1FB",
           display: "flex",
           flexDirection: "column",
           justifyContent: "space-between",
           padding: "72px 80px",
           position: "relative",
-          fontFamily: "Georgia, serif",
+          fontFamily: "system-ui, sans-serif",
         }}
       >
         <div style={{ display: "flex", alignItems: "center", gap: 16 }}>
-          <svg width="44" height="44" viewBox="0 0 28 28" fill="none">
-            <path d="M3 6 L17 4 L25 14 L11 24 Z" fill="#F7F4EE" />
-            <circle cx="13" cy="9" r="1.6" fill="#1A1A1A" />
-          </svg>
+          {/* eslint-disable-next-line @next/next/no-img-element */}
+          <img src={LOGO_DATA_URI} width={120} height={86} alt="" />
           <div
             style={{
               fontSize: 28,
-              color: "#F7F4EE",
-              fontStyle: "italic",
+              color: "#16181D",
               letterSpacing: "-1px",
             }}
-          >
-            pricetag
-          </div>
+          >Guess the Price</div>
         </div>
 
         <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
           <div
             style={{
               fontSize: 36,
-              color: "rgba(247, 244, 238, 0.6)",
+              color: "#4F5B67",
               fontFamily: "system-ui, sans-serif",
             }}
           >
@@ -88,11 +84,10 @@ export default async function StateOgImage({ params }: Props) {
           <div
             style={{
               fontSize: 128,
-              color: "#F7F4EE",
-              fontStyle: "italic",
-              fontWeight: 500,
+              color: "#16181D",
+              fontWeight: 800,
               lineHeight: 1,
-              letterSpacing: "-5px",
+              letterSpacing: "-3px",
             }}
           >
             {name}
@@ -100,7 +95,7 @@ export default async function StateOgImage({ params }: Props) {
           <div
             style={{
               fontSize: 28,
-              color: "#FF5C39",
+              color: "#12703F",
               fontFamily: "system-ui, sans-serif",
               fontWeight: 500,
               marginTop: 18,
@@ -113,7 +108,7 @@ export default async function StateOgImage({ params }: Props) {
         <div
           style={{
             fontSize: 22,
-            color: "rgba(247, 244, 238, 0.55)",
+            color: "#4F5B67",
             fontFamily: "system-ui, sans-serif",
           }}
         >
@@ -129,7 +124,7 @@ export default async function StateOgImage({ params }: Props) {
             right: 0,
             width: 8,
             height: "100%",
-            background: "#FF5C39",
+            background: "#D7263D",
           }}
         />
       </div>
@@ -144,17 +139,14 @@ function FallbackOg() {
       style={{
         width: 1200,
         height: 630,
-        background: "#1A1A1A",
-        color: "#F7F4EE",
+        background: "#E4F1FB",
+        color: "#16181D",
         display: "flex",
         alignItems: "center",
         justifyContent: "center",
         fontSize: 64,
-        fontFamily: "Georgia, serif",
-        fontStyle: "italic",
+        fontFamily: "system-ui, sans-serif",
       }}
-    >
-      pricetag
-    </div>
+    >Guess the Price</div>
   );
 }

@@ -1,4 +1,5 @@
 import Link from "next/link";
+import Image from "next/image";
 
 // Footer renders on every route via the root layout. Two jobs:
 // 1. Surface a stable navigation surface for users on any page.
@@ -8,33 +9,38 @@ import Link from "next/link";
 //    persistent footer link is one of the cheapest SEO wins for content pages.
 export function Footer() {
   return (
-    <footer className="border-t border-rule mt-16 py-10 text-ink-mute text-sm">
-      <div className="mx-auto max-w-3xl px-6 grid grid-cols-1 sm:grid-cols-3 gap-8 text-center">
+    <footer className="site-footer bg-surface py-10 text-muted text-sm font-medium">
+      <div className="mx-auto max-w-3xl px-6 grid grid-cols-2 sm:grid-cols-4 gap-8">
+        <div className="col-span-2 sm:col-span-1">
+          <Link href="/" aria-label="Guess the Price home" className="inline-block">
+            <Image src="/brand/logo.svg" alt="Guess the Price" width={112} height={80} style={{ width: 112, height: 80 }} />
+          </Link>
+        </div>
         <div>
-          <div className="display text-ink text-base mb-3">Pricetag</div>
+          <div className="text-ink font-extrabold text-[15px] mb-3">Play</div>
           <ul className="space-y-1.5">
             <li>
-              <Link href="/" className="hover:text-ink">
+              <Link href="/" className="hover:text-ink hover:underline underline-offset-4">
                 Home
               </Link>
             </li>
             <li>
-              <Link href="/play" className="hover:text-ink">
+              <Link href="/play" className="hover:text-ink hover:underline underline-offset-4">
                 Play
               </Link>
             </li>
             <li>
-              <Link href="/daily" className="hover:text-ink">
+              <Link href="/daily" className="hover:text-ink hover:underline underline-offset-4">
                 Daily
               </Link>
             </li>
             <li>
-              <Link href="/leaderboard" className="hover:text-ink">
+              <Link href="/leaderboard" className="hover:text-ink hover:underline underline-offset-4">
                 Leaderboard
               </Link>
             </li>
             <li>
-              <Link href="/cities" className="hover:text-ink">
+              <Link href="/cities" className="hover:text-ink hover:underline underline-offset-4">
                 Cities
               </Link>
             </li>
@@ -42,25 +48,25 @@ export function Footer() {
         </div>
 
         <div>
-          <div className="display text-ink text-base mb-3">Learn</div>
+          <div className="text-ink font-extrabold text-[15px] mb-3">Learn</div>
           <ul className="space-y-1.5">
             <li>
-              <Link href="/about" className="hover:text-ink">
+              <Link href="/about" className="hover:text-ink hover:underline underline-offset-4">
                 About
               </Link>
             </li>
             <li>
-              <Link href="/how-it-works" className="hover:text-ink">
+              <Link href="/how-it-works" className="hover:text-ink hover:underline underline-offset-4">
                 How it works
               </Link>
             </li>
             <li>
-              <Link href="/methodology" className="hover:text-ink">
+              <Link href="/methodology" className="hover:text-ink hover:underline underline-offset-4">
                 Methodology
               </Link>
             </li>
             <li>
-              <Link href="/faq" className="hover:text-ink">
+              <Link href="/faq" className="hover:text-ink hover:underline underline-offset-4">
                 FAQ
               </Link>
             </li>
@@ -68,28 +74,28 @@ export function Footer() {
         </div>
 
         <div>
-          <div className="display text-ink text-base mb-3">Account</div>
+          <div className="text-ink font-extrabold text-[15px] mb-3">Account</div>
           <ul className="space-y-1.5">
             <li>
-              <Link href="/auth/signin" className="hover:text-ink">
+              <Link href="/auth/signin" className="hover:text-ink hover:underline underline-offset-4">
                 Sign in
               </Link>
             </li>
             <li>
-              <Link href="/auth/signup" className="hover:text-ink">
+              <Link href="/auth/signup" className="hover:text-ink hover:underline underline-offset-4">
                 Sign up
               </Link>
             </li>
             <li>
-              <Link href="/profile" className="hover:text-ink">
+              <Link href="/profile" className="hover:text-ink hover:underline underline-offset-4">
                 Profile
               </Link>
             </li>
           </ul>
         </div>
       </div>
-      <div className="mx-auto max-w-3xl px-6 mt-8 text-ink-quiet text-xs text-center">
-        &copy; {new Date().getFullYear()} Pricetag. Listings sourced from public Realtor.com data.
+      <div className="mx-auto max-w-3xl px-6 mt-8 text-muted text-xs">
+        &copy; {new Date().getFullYear()} Guess the Price. Listings sourced from public Realtor.com data.
       </div>
     </footer>
   );

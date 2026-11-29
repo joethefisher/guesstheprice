@@ -22,8 +22,8 @@ export function UserMenu(_props: Props = {}) {
   if (!session) {
     return (
       <button
-        className="btn btn-primary"
-        style={{ padding: "10px 18px", fontSize: "var(--text-sm)" }}
+        className="btn btn-secondary"
+        style={{ minHeight: 40, padding: "8px 14px", fontSize: 13 }}
         onClick={() => router.push("/auth/signin")}
       >
         Sign in

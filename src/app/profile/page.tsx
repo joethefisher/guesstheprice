@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import { redirect } from "next/navigation";
 import Link from "next/link";
+import { Wordmark } from "@/components/Wordmark";
 import { auth } from "@/lib/auth";
 import { prisma } from "@/lib/db";
 import { bucketEmoji, accuracyToBucket } from "@/lib/daily/service";
@@ -11,7 +12,7 @@ export const dynamic = "force-dynamic";
 // Profile is gated behind auth; tell crawlers not to index it (robots.txt
 // already disallows /profile but per-page noindex is the belt-and-suspenders).
 export const metadata: Metadata = {
-  title: "Profile — Pricetag",
+  title: "Profile | Guess the Price",
   alternates: { canonical: "/profile" },
   robots: { index: false, follow: true },
 };
@@ -88,11 +89,7 @@ export default async function ProfilePage() {
   return (
     <div className="min-h-screen bg-paper">
       <header className="flex items-center justify-between px-4 md:px-10 py-4 md:py-6 border-b border-rule gap-2">
-        <Link href="/" className="no-underline">
-          <span className="display text-lg italic text-ink">
-            Pricetag
-          </span>
-        </Link>
+        <Wordmark size={22} />
         <div className="eyebrow">Profile</div>
         <Link href="/" className="btn-icon" aria-label="Home">
           <svg width={18} height={18} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round">
@@ -255,7 +252,7 @@ export default async function ProfilePage() {
             <span>→</span>
           </Link>
           <Link href="/daily" className="btn btn-secondary text-sm flex-1">
-            Today's daily
+            Today&apos;s daily
           </Link>
           <Link href="/leaderboard" className="btn btn-secondary text-sm">
             Leaderboard

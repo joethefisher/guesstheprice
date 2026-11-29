@@ -8,12 +8,12 @@ import {
 } from "@/lib/city-data";
 
 export const metadata: Metadata = {
-  title: "Cities — Pricetag",
+  title: "Cities | Guess the Price",
   description:
     "Guess home prices city by city across 39 U.S. metros and secondary markets. Real Realtor.com listings, scored against your guess.",
   alternates: { canonical: "/cities" },
   openGraph: {
-    title: "Pricetag — Cities",
+    title: "Guess the Price: cities",
     description:
       "Guess home prices across 39 U.S. metro and secondary markets.",
     url: "/cities",

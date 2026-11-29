@@ -86,7 +86,7 @@ export default function SavedPage() {
       {/* Display headline */}
       <div className="px-4 md:px-10 pt-8 md:pt-12 pb-6 md:pb-8">
         <h1 className="display m-0 text-ink" style={{ fontSize: "clamp(32px,7vw,72px)" }}>
-          Homes you'd actually live in.
+          Homes you&apos;d actually live in.
         </h1>
       </div>
 
@@ -94,17 +94,16 @@ export default function SavedPage() {
           to avoid the overflow bug when all 5 price filters + 3 sorts
           don't fit side-by-side. Snap gives tactile feedback. */}
       <div
-        className="sticky top-0 z-10 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 sm:gap-6 px-4 md:px-10 py-3 bg-paper-95 border-y border-rule"
-        style={{ backdropFilter: "blur(12px)" }}
+        className="sticky top-0 z-10 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 sm:gap-6 px-4 md:px-10 py-3 bg-sky border-y border-rule"
       >
         <div className="flex gap-2 overflow-x-auto scrollbar-none -mx-4 sm:mx-0 px-4 sm:px-0 snap-x snap-mandatory">
           {PRICE_FILTERS.map((f) => (
             <button
               key={f.key}
               onClick={() => setPriceFilter(f.key)}
-              className={`caption px-3.5 py-2.5 rounded-pill text-xs font-semibold tracking-[0.08em] cursor-pointer transition-all duration-200 snap-start flex-none min-h-[36px] ${
+              className={`caption px-3.5 py-2.5 rounded-pill text-xs font-semibold  cursor-pointer transition-all duration-200 snap-start flex-none min-h-[36px] ${
                 priceFilter === f.key
-                  ? "bg-ink text-paper border-none"
+                  ? "bg-ink text-sign-cream border-none"
                   : "bg-transparent text-ink-mute border-[1.5px] border-rule"
               }`}
             >
@@ -118,7 +117,7 @@ export default function SavedPage() {
             <button
               key={s.key}
               onClick={() => setSort(s.key)}
-              className={`caption px-3.5 py-2.5 rounded-pill text-xs font-semibold tracking-[0.08em] border-none cursor-pointer transition-all duration-200 flex-none min-h-[36px] ${
+              className={`caption px-3.5 py-2.5 rounded-pill text-xs font-semibold  border-none cursor-pointer transition-all duration-200 flex-none min-h-[36px] ${
                 sort === s.key ? "bg-ink-08 text-ink" : "bg-transparent text-ink-mute"
               }`}
             >
@@ -144,7 +143,7 @@ export default function SavedPage() {
                 animate={{ opacity: 1, y: 0 }}
                 transition={{ duration: 0.35, delay: i * 0.04, ease: [0.32, 0.72, 0, 1] }}
                 whileHover={{ y: -3 }}
-                className="mb-5 bg-paper border border-rule rounded-5 overflow-hidden shadow-card cursor-pointer transition-[transform,box-shadow] duration-[280ms]"
+                className="mb-5 bg-surface rounded-card overflow-hidden shadow-noon cursor-pointer transition-[transform,box-shadow] duration-[280ms]"
                 style={{ breakInside: "avoid" }}
               >
                 {/* Photo */}
@@ -158,8 +157,7 @@ export default function SavedPage() {
                   {/* Heart */}
                   <button
                     onClick={() => handleRemove(home.listingId)}
-                    className="absolute top-3 right-3 w-11 h-11 rounded-pill bg-ink-55 border-none cursor-pointer grid place-items-center text-accent"
-                    style={{ backdropFilter: "blur(8px)" }}
+                    className="absolute top-3 right-3 w-11 h-11 rounded-[10px] bg-surface border-none cursor-pointer grid place-items-center text-ink shadow-[0_3px_0_var(--noon)]"
                     aria-label="Remove from saved"
                   >
                     <Icon.Heart filled size={14} />

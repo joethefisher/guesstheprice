@@ -3,12 +3,12 @@ import type { Metadata } from "next";
 // The leaderboard route's page.tsx is a client component. Metadata goes here
 // so the leaderboard URL ships canonical + OG correctly.
 export const metadata: Metadata = {
-  title: "Leaderboard — Pricetag",
+  title: "Leaderboard | Guess the Price",
   description:
-    "Top scores and longest streaks on Pricetag. See who's calibrated their housing-price intuition the best.",
+    "Top scores and longest streaks on Guess the Price. See who's calibrated their housing-price intuition the best.",
   alternates: { canonical: "/leaderboard" },
   openGraph: {
-    title: "Pricetag Leaderboard",
+    title: "Guess the Price leaderboard",
     description: "Top scores and longest streaks across the player base.",
     url: "/leaderboard",
     type: "website",

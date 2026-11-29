@@ -12,10 +12,10 @@
 const SITE_URL = "https://guesstheprice.ai";
 
 // Brand palette (mirrors globals.css). Hex only — no CSS vars in email.
-const INK = "#1A1A1A";
-const PAPER = "#F7F4EE";
+const INK = "#16181D";
+const PAPER = "#E4F1FB";
 const CREAM = "#EDE6D6";
-const ACCENT = "#FF5C39";
+const ACCENT = "#16181D";
 const MUTE = "#6b6960";
 
 export interface DailyEmailParts {
@@ -36,12 +36,12 @@ export function buildDailyNotificationEmail(opts: {
   const text = [
     `Today's house is ready.`,
     ``,
-    `A new home just dropped on Pricetag. One guess. How close can you get?`,
+    `A new home just dropped on Guess the Price. One guess. How close can you get?`,
     ``,
     `Play today's house: ${playUrl}`,
     ``,
     `—`,
-    `You're getting this because you joined the Pricetag daily list.`,
+    `You're getting this because you joined the Guess the Price daily list.`,
     `Unsubscribe: ${unsubscribeUrl}`,
   ].join("\n");
 
@@ -64,14 +64,14 @@ export function buildDailyNotificationEmail(opts: {
           <!-- header -->
           <tr>
             <td style="padding:28px 32px 0;">
-              <div style="font-family:Georgia,'Times New Roman',serif;font-style:italic;font-size:20px;font-weight:600;color:${INK};">Pricetag</div>
+              <div style="font-family:Montserrat,Arial,Helvetica,sans-serif;font-size:20px;font-weight:800;color:${INK};">Guess the Price</div>
             </td>
           </tr>
           <!-- headline -->
           <tr>
             <td style="padding:20px 32px 0;">
               <div style="font-family:'Segoe UI',Roboto,Helvetica,Arial,sans-serif;text-transform:uppercase;letter-spacing:0.16em;font-size:11px;font-weight:600;color:${MUTE};">Daily #${dailyNumber}</div>
-              <h1 style="margin:10px 0 0;font-family:Georgia,'Times New Roman',serif;font-style:italic;font-weight:500;font-size:34px;line-height:1.05;color:${INK};">Today's house<br>is ready.</h1>
+              <h1 style="margin:10px 0 0;font-family:Montserrat,Arial,Helvetica,sans-serif;font-weight:800;font-size:34px;line-height:1.05;color:${INK};">Today's house<br>is ready.</h1>
             </td>
           </tr>
           <!-- body -->
@@ -98,7 +98,7 @@ export function buildDailyNotificationEmail(opts: {
           <tr>
             <td style="padding:18px 32px 30px;">
               <p style="margin:0;font-family:'Segoe UI',Roboto,Helvetica,Arial,sans-serif;font-size:12px;line-height:1.5;color:${MUTE};">
-                You're getting this because you joined the Pricetag daily list.<br>
+                You're getting this because you joined the Guess the Price daily list.<br>
                 <a href="${unsubscribeUrl}" style="color:${MUTE};text-decoration:underline;">Unsubscribe</a>
               </p>
             </td>

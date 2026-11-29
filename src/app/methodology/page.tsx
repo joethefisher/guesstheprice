@@ -2,12 +2,12 @@ import type { Metadata } from "next";
 import Link from "next/link";
 
 export const metadata: Metadata = {
-  title: "Methodology — Pricetag",
+  title: "Methodology | Guess the Price",
   description:
-    "Where Pricetag listings come from, how they're ingested, why some markets are weighted higher, and how the scoring math works.",
+    "Where Guess the Price listings come from, how they're ingested, why some markets are weighted higher, and how the scoring math works.",
   alternates: { canonical: "/methodology" },
   openGraph: {
-    title: "Pricetag — methodology",
+    title: "Guess the Price: methodology",
     description:
       "Data sources, ingest pipeline, market weighting, and scoring math.",
     url: "/methodology",
@@ -18,9 +18,9 @@ export const metadata: Metadata = {
 const articleSchema = {
   "@context": "https://schema.org",
   "@type": "Article",
-  headline: "Pricetag — methodology",
+  headline: "Guess the Price: methodology",
   description:
-    "Where Pricetag listings come from, how they're ingested, why some markets are weighted higher, and how the scoring math works.",
+    "Where Guess the Price listings come from, how they're ingested, why some markets are weighted higher, and how the scoring math works.",
   url: "https://guesstheprice.ai/methodology",
   author: {
     "@type": "Person",
@@ -29,7 +29,7 @@ const articleSchema = {
   },
   publisher: {
     "@type": "Organization",
-    name: "Pricetag",
+    name: "Guess the Price",
     url: "https://guesstheprice.ai",
   },
   datePublished: "2026-06-12",
@@ -49,7 +49,7 @@ export default function MethodologyPage() {
         <section>
           <h2 className="display text-2xl text-ink mb-3">Listings source</h2>
           <p>
-            Pricetag sources its homes from Realtor.com&apos;s public listings
+            Guess the Price sources its homes from Realtor.com&apos;s public listings
             via their structured API. Every home is an active for-sale
             listing, and the price you&apos;re guessing is its list price (the
             seller&apos;s asking price) as captured when we ingested it &mdash;
@@ -126,7 +126,7 @@ export default function MethodologyPage() {
             The accuracy gets binned into the buckets you see on the result
             screen and the leaderboard. The bucket cutoffs are 90/80/70/60/50;
             see{" "}
-            <Link href="/how-it-works" className="text-accent underline">
+            <Link href="/how-it-works" className="text-ink underline">
               How it works
             </Link>{" "}
             for the bucket labels.

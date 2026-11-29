@@ -49,13 +49,13 @@ function resolveState(slug: string): { code: string; name: string } | null {
 export async function generateMetadata({ params }: Props): Promise<Metadata> {
   const { state } = await params;
   const resolved = resolveState(state);
-  if (!resolved) return { title: "State not found — Pricetag" };
+  if (!resolved) return { title: "State not found | Guess the Price" };
   return {
-    title: `${resolved.name} home prices — guess them | Pricetag`,
+    title: `${resolved.name} home prices — guess them | Guess the Price`,
     description: `Guess the price of real homes across ${resolved.name}. Cities, neighborhoods, and listings sourced from Realtor.com.`,
     alternates: { canonical: `/cities/${stateSlug(resolved.code)}` },
     openGraph: {
-      title: `${resolved.name} home prices — Pricetag`,
+      title: `${resolved.name} home prices | Guess the Price`,
       description: `Real ${resolved.name} homes. Guess the price.`,
       url: `/cities/${stateSlug(resolved.code)}`,
       type: "website",
@@ -107,7 +107,7 @@ export default async function StatePage({ params }: Props) {
         Guess {resolved.name} home prices
       </h1>
       <p className="text-ink-mute text-base mb-10 max-w-2xl">
-        {resolved.name} markets currently covered by Pricetag. Click any city to
+        {resolved.name} markets currently covered by Guess the Price. Click any city to
         see median price, top neighborhoods, and play that market.
       </p>
 

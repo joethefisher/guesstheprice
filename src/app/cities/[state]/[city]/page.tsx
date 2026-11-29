@@ -31,7 +31,7 @@ export function generateStaticParams() {
 export async function generateMetadata({ params }: Props): Promise<Metadata> {
   const { state, city } = await params;
   const identity = resolveCityFromSlugs(state, city);
-  if (!identity) return { title: "City not found — Pricetag" };
+  if (!identity) return { title: "City not found | Guess the Price" };
 
   const stats = await getCityStats(identity.city, identity.state);
   const priceCopy = stats.medianPriceUsd
@@ -39,13 +39,13 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
     : "";
 
   return {
-    title: `${identity.city}, ${identity.state} home prices — guess them | Pricetag`,
+    title: `${identity.city}, ${identity.state} home prices — guess them | Guess the Price`,
     description: `Guess the price of real homes in ${identity.city}, ${identity.state}.${priceCopy} ${stats.listingCount} active listings, sourced from Realtor.com.`,
     alternates: {
       canonical: `/cities/${stateSlug(identity.state)}/${citySlug(identity.city)}`,
     },
     openGraph: {
-      title: `${identity.city}, ${identity.state} home prices — Pricetag`,
+      title: `${identity.city}, ${identity.state} home prices | Guess the Price`,
       description: `Real ${identity.city} homes. Guess the price.${priceCopy}`,
       url: `/cities/${stateSlug(identity.state)}/${citySlug(identity.city)}`,
       type: "website",

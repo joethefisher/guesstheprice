@@ -2,12 +2,12 @@ import type { Metadata } from "next";
 import Link from "next/link";
 
 export const metadata: Metadata = {
-  title: "How it works — Pricetag",
+  title: "How it works | Guess the Price",
   description:
-    "How to play Pricetag: round structure, scoring, accuracy buckets, daily streak, and the difference between Daily and Practice modes.",
+    "How to play Guess the Price: round structure, scoring, accuracy buckets, daily streak, and the difference between Daily and Practice modes.",
   alternates: { canonical: "/how-it-works" },
   openGraph: {
-    title: "How Pricetag works",
+    title: "How Guess the Price works",
     description:
       "Round structure, scoring, accuracy buckets, and what makes a good guess.",
     url: "/how-it-works",
@@ -18,7 +18,7 @@ export const metadata: Metadata = {
 const articleSchema = {
   "@context": "https://schema.org",
   "@type": "Article",
-  headline: "How Pricetag works",
+  headline: "How Guess the Price works",
   description:
     "Round structure, scoring, accuracy buckets, daily streak, practice mode.",
   url: "https://guesstheprice.ai/how-it-works",
@@ -29,7 +29,7 @@ const articleSchema = {
   },
   publisher: {
     "@type": "Organization",
-    name: "Pricetag",
+    name: "Guess the Price",
     url: "https://guesstheprice.ai",
   },
   datePublished: "2026-06-12",
@@ -126,14 +126,14 @@ export default function HowItWorksPage() {
           Ready?{" "}
           <Link
             href="/daily"
-            className="text-accent underline underline-offset-2 hover:text-accent-deep"
+            className="text-ink underline underline-offset-2 hover:text-muted"
           >
             Play today&apos;s round
           </Link>{" "}
           or jump into{" "}
           <Link
             href="/play"
-            className="text-accent underline underline-offset-2 hover:text-accent-deep"
+            className="text-ink underline underline-offset-2 hover:text-muted"
           >
             practice mode
           </Link>

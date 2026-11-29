@@ -2,12 +2,12 @@ import type { Metadata } from "next";
 import Link from "next/link";
 
 export const metadata: Metadata = {
-  title: "FAQ — Pricetag",
+  title: "FAQ | Guess the Price",
   description:
-    "Frequently asked questions about Pricetag: where the listings come from, whether the data is real, how scoring works, mobile play, and account questions.",
+    "Frequently asked questions about Guess the Price: where the listings come from, whether the data is real, how scoring works, mobile play, and account questions.",
   alternates: { canonical: "/faq" },
   openGraph: {
-    title: "Pricetag FAQ",
+    title: "Guess the Price FAQ",
     description:
       "Where the listings come from, how scoring works, and other common questions.",
     url: "/faq",
@@ -18,7 +18,7 @@ export const metadata: Metadata = {
 const faqs = [
   {
     q: "Are the houses real?",
-    a: "Yes. Every listing in Pricetag is a real home sourced from public Realtor.com data. Same square footage, same bedroom count, same photos. The address is hidden until you make your guess so the round isn't trivially Google-able.",
+    a: "Yes. Every listing in Guess the Price is a real home sourced from public Realtor.com data. Same square footage, same bedroom count, same photos. The address is hidden until you make your guess so the round isn't trivially Google-able.",
   },
   {
     q: "Where does the price come from?",
@@ -34,7 +34,7 @@ const faqs = [
   },
   {
     q: "Is it free?",
-    a: "Yes. No paywall, no ads. Pricetag is built as a public project, not a commercial product. The hosting and listings ingest costs are absorbed by the author.",
+    a: "Yes. No paywall, no ads. Guess the Price is built as a public project, not a commercial product. The hosting and listings ingest costs are absorbed by the author.",
   },
   {
     q: "Does it work on mobile?",

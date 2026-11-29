@@ -39,21 +39,21 @@ export async function GET(req: NextRequest) {
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Unsubscribed · Pricetag</title>
+<title>Unsubscribed · Guess the Price</title>
 <style>
-  body { margin:0; min-height:100dvh; display:grid; place-items:center; background:#F7F4EE; color:#1A1A1A;
+  body { margin:0; min-height:100dvh; display:grid; place-items:center; background:#E4F1FB; color:#16181D;
          font-family:-apple-system,'Segoe UI',Roboto,Helvetica,Arial,sans-serif; padding:24px; }
   .card { max-width:420px; text-align:center; }
-  .mark { font-family:Georgia,serif; font-style:italic; font-weight:600; font-size:20px; margin-bottom:24px; }
-  h1 { font-family:Georgia,serif; font-style:italic; font-weight:500; font-size:30px; line-height:1.1; margin:0 0 12px; }
+  .mark { font-family:Montserrat,Arial,sans-serif; font-weight:800; font-size:20px; margin-bottom:24px; }
+  h1 { font-family:Montserrat,Arial,sans-serif; font-weight:800; font-size:30px; line-height:1.1; margin:0 0 12px; }
   p { font-size:16px; line-height:1.55; color:#3a3832; margin:0 0 24px; }
-  a { display:inline-block; padding:13px 24px; border-radius:14px; background:#FF5C39; color:#fff;
+  a { display:inline-block; padding:13px 24px; border-radius:10px; background:#16181D; color:#fff;
       text-decoration:none; font-weight:600; font-size:15px; }
 </style>
 </head>
 <body>
   <div class="card">
-    <div class="mark">Pricetag</div>
+    <div class="mark">Guess the Price</div>
     <h1>You're unsubscribed.</h1>
     <p>You won't get any more daily notifications. Changed your mind? You can rejoin anytime from the daily game.</p>
     <a href="https://guesstheprice.ai/daily">Back to the daily &rarr;</a>

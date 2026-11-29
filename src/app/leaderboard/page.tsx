@@ -5,10 +5,12 @@ import { useRouter } from "next/navigation";
 import { motion } from "framer-motion";
 import { Wordmark } from "@/components/Wordmark";
 import { Icon } from "@/components/Icons";
+import { FlapBoard } from "@/components/brand/FlapBoard";
+import { useSession } from "next-auth/react";
 import type { LeaderboardResponse } from "@/app/api/leaderboard/route";
 
 const TAB_LABELS = [
-  { key: "scores", label: "High Scores" },
+  { key: "scores", label: "High scores" },
   { key: "streaks", label: "Streaks" },
 ] as const;
 type Tab = (typeof TAB_LABELS)[number]["key"];
@@ -21,14 +23,10 @@ function formatDate(iso: string) {
   });
 }
 
-const RANK_COLORS: Record<number, string> = {
-  1: "var(--accent)",
-  2: "#A0A0A0",
-  3: "#C47F4A",
-};
-
 export default function LeaderboardPage() {
   const router = useRouter();
+  const { data: session } = useSession();
+  const me = session?.user?.name ?? null;
   const [tab, setTab] = useState<Tab>("scores");
   const [data, setData] = useState<LeaderboardResponse | null>(null);
   const [loading, setLoading] = useState(true);
@@ -42,37 +40,34 @@ export default function LeaderboardPage() {
   }, []);
 
   return (
-    <div className="min-h-screen bg-paper">
-      <header className="flex items-center justify-between px-4 md:px-10 py-4 md:py-6 border-b border-rule">
-        <button onClick={() => router.push("/")} aria-label="Home">
-          <Wordmark size={20} />
-        </button>
-        <div className="eyebrow">Leaderboard</div>
+    <div className="min-h-screen bg-sky">
+      <header className="mx-auto flex max-w-[1080px] items-center justify-between px-4 pt-4 md:px-10 md:pt-6">
+        <Wordmark size={22} />
         <button className="btn-icon" aria-label="Close" onClick={() => router.push("/")}>
           <Icon.X size={18} />
         </button>
       </header>
 
-      <div className="max-w-default mx-auto py-8 md:py-12 px-4 md:px-8">
-        <motion.div
-          initial={{ opacity: 0, y: 16 }}
+      <div className="mx-auto max-w-default px-4 py-6 md:px-8 md:py-10">
+        <motion.h1
+          initial={{ opacity: 0, y: 10 }}
           animate={{ opacity: 1, y: 0 }}
-          transition={{ duration: 0.45, ease: [0.32, 0.72, 0, 1] }}
+          transition={{ duration: 0.3, ease: [0.2, 0.8, 0.2, 1] }}
+          className="m-0 mb-5 text-[30px] font-extrabold leading-[34px] text-ink md:mb-7 md:text-[44px] md:leading-[48px]"
         >
-          <h1 className="display m-0 mb-6 md:mb-8 leading-[0.95]" style={{ fontSize: "clamp(32px, 9vw, 72px)" }}>
-            Who's the best<br />
-            <span className="text-accent">price guesser?</span>
-          </h1>
-        </motion.div>
+          Who&apos;s the best price guesser?
+        </motion.h1>
 
         {/* Tabs */}
-        <div className="flex gap-1 mb-8">
+        <div className="mb-5 inline-grid grid-cols-2 gap-1 rounded-[10px] bg-surface p-1 shadow-[0_3px_0_var(--noon)]" role="tablist" aria-label="Leaderboard">
           {TAB_LABELS.map(({ key, label }) => (
             <button
               key={key}
+              role="tab"
+              aria-selected={tab === key}
               onClick={() => setTab(key)}
-              className={`caption py-2.5 px-[18px] rounded-pill text-sm font-semibold tracking-[0.08em] cursor-pointer transition-all duration-200 min-h-[40px] ${
-                tab === key ? "bg-ink text-paper" : "bg-ink-06 text-ink-mute"
+              className={`h-9 min-w-[120px] rounded-[7px] px-4 text-[13px] font-bold transition-colors duration-150 ${
+                tab === key ? "bg-ink text-sign-cream" : "text-muted hover:text-ink"
               }`}
             >
               {label}
@@ -81,117 +76,122 @@ export default function LeaderboardPage() {
         </div>
 
         {loading && (
-          <div className="flex flex-col gap-3">
+          <div className="card divide-y divide-rule">
             {[...Array(5)].map((_, i) => (
-              <div
-                key={i}
-                className="h-16 rounded-3 bg-cream"
-                style={{ opacity: 1 - i * 0.15 }}
-              />
+              <div key={i} className="h-[60px]" style={{ opacity: 1 - i * 0.15 }} />
             ))}
           </div>
         )}
 
-        {!loading && tab === "scores" && (
-          <ScoresTable entries={data?.highScores ?? []} />
+        {!loading && tab === "scores" && (data?.highScores?.length ?? 0) > 0 && (
+          <Board
+            rows={(data?.highScores ?? []).map((e) => ({
+              rank: e.rank,
+              username: e.username,
+              sub: formatDate(e.completedAt),
+              value: e.score.toLocaleString("en-US"),
+            }))}
+            me={me}
+            valueLabel="Score"
+          />
         )}
-        {!loading && tab === "streaks" && (
-          <StreaksTable entries={data?.streaks ?? []} />
+        {!loading && tab === "streaks" && (data?.streaks?.length ?? 0) > 0 && (
+          <Board
+            rows={(data?.streaks ?? []).map((e) => ({
+              rank: e.rank,
+              username: e.username,
+              sub: `${e.played.toLocaleString()} days played`,
+              value: String(e.bestStreak),
+            }))}
+            me={me}
+            valueLabel="Best streak"
+          />
         )}
 
         {!loading && tab === "scores" && (data?.highScores?.length ?? 0) === 0 && (
-          <EmptyState message="No scores yet — play a game to get on the board." />
+          <EmptyState message="No scores yet. Play a game to get on the board." />
         )}
         {!loading && tab === "streaks" && (data?.streaks?.length ?? 0) === 0 && (
-          <EmptyState message="No streaks yet — play the daily challenge to build yours." />
+          <EmptyState message="No streaks yet. Play the daily to build yours." />
         )}
       </div>
     </div>
   );
 }
 
-function ScoresTable({ entries }: { entries: LeaderboardResponse["highScores"] }) {
+interface Row {
+  rank: number;
+  username: string;
+  sub: string;
+  value: string;
+}
+
+/**
+ * The daylight board (B3, from B's departures table): a white card with
+ * hairline rows. Top three ranks are small sign-red blocks with cream
+ * numerals; everyone else plain ink. Score in small flap cells. Rows flip in
+ * from the top at a 40ms stagger. Your row gets a 4px ink bar and a "You" tag.
+ */
+function Board({ rows, me, valueLabel }: { rows: Row[]; me: string | null; valueLabel: string }) {
+  const width = Math.max(...rows.map((r) => r.value.length));
   return (
-    <div className="flex flex-col gap-2">
-      {entries.map((e, i) => (
-        <motion.div
-          key={e.username}
-          initial={{ opacity: 0, y: 8 }}
-          animate={{ opacity: 1, y: 0 }}
-          transition={{ duration: 0.3, delay: i * 0.04, ease: [0.32, 0.72, 0, 1] }}
-          className={`grid items-center gap-4 py-4 px-5 rounded-3 border ${
-            i === 0
-              ? "bg-[rgba(212,165,116,0.1)] border-[rgba(212,165,116,0.25)]"
-              : "bg-cream border-transparent"
-          }`}
-          style={{ gridTemplateColumns: "44px 1fr auto" }}
-        >
-          <div
-            className="tnum display text-lg font-bold text-center"
-            style={{ color: RANK_COLORS[e.rank] ?? "var(--ink-mute)" }}
-          >
-            {e.rank <= 3 ? ["🥇", "🥈", "🥉"][e.rank - 1] : `#${e.rank}`}
-          </div>
-          <div>
-            <div className="font-semibold text-base text-ink">
-              @{e.username}
-            </div>
-            <div className="text-sm text-ink-mute mt-0.5">
-              {formatDate(e.completedAt)}
-            </div>
-          </div>
-          <div className="tnum text-lg font-bold text-accent">
-            {e.score.toLocaleString()}
-          </div>
-        </motion.div>
-      ))}
+    <div className="card overflow-hidden">
+      <div className="flex items-center justify-between border-b border-rule px-4 py-2 text-xs font-semibold text-muted">
+        <span>Player</span>
+        <span>{valueLabel}</span>
+      </div>
+      <ol className="m-0 list-none divide-y divide-rule p-0" style={{ perspective: 600 }}>
+        {rows.map((e, i) => {
+          const isMe = !!me && e.username === me;
+          return (
+            <motion.li
+              key={e.username}
+              initial={{ rotateX: -90, opacity: 0 }}
+              animate={{ rotateX: 0, opacity: 1 }}
+              transition={{ duration: 0.2, delay: i * 0.04, ease: [0.2, 0.8, 0.2, 1] }}
+              className="relative grid items-center gap-3 px-4 py-3"
+              style={{ gridTemplateColumns: "36px 1fr auto", transformOrigin: "50% 0%" }}
+            >
+              {isMe && <span className="absolute bottom-0 left-0 top-0 w-[4px] bg-ink" aria-hidden="true" />}
+              <RankBlock rank={e.rank} />
+              <div className="min-w-0">
+                <div className="flex items-center gap-2">
+                  <span className="truncate text-[15px] font-semibold text-ink">@{e.username}</span>
+                  {isMe && <span className="rounded-[3px] bg-ink px-1.5 text-[11px] font-bold leading-[18px] text-sign-cream">You</span>}
+                </div>
+                <div className="text-xs font-medium text-muted">{e.sub}</div>
+              </div>
+              <FlapBoard text={e.value.padStart(width, " ")} size="sm" label={`${valueLabel} ${e.value}`} />
+            </motion.li>
+          );
+        })}
+      </ol>
     </div>
   );
 }
 
-function StreaksTable({ entries }: { entries: LeaderboardResponse["streaks"] }) {
+function RankBlock({ rank }: { rank: number }) {
+  if (rank <= 3) {
+    return (
+      <span
+        className="num grid h-[30px] w-[30px] place-items-center rounded-[3px] text-[19px] leading-none"
+        style={{ background: "var(--sign-red)", color: "var(--sign-cream)", boxShadow: "inset 0 0 0 2px var(--sign-rail)" }}
+        aria-label={`Rank ${rank}`}
+      >
+        {rank}
+      </span>
+    );
+  }
   return (
-    <div className="flex flex-col gap-2">
-      {entries.map((e, i) => (
-        <motion.div
-          key={e.username}
-          initial={{ opacity: 0, y: 8 }}
-          animate={{ opacity: 1, y: 0 }}
-          transition={{ duration: 0.3, delay: i * 0.04, ease: [0.32, 0.72, 0, 1] }}
-          className={`grid items-center gap-4 py-4 px-5 rounded-3 border ${
-            i === 0
-              ? "bg-[rgba(212,165,116,0.1)] border-[rgba(212,165,116,0.25)]"
-              : "bg-cream border-transparent"
-          }`}
-          style={{ gridTemplateColumns: "44px 1fr auto" }}
-        >
-          <div
-            className="tnum display text-lg font-bold text-center"
-            style={{ color: RANK_COLORS[e.rank] ?? "var(--ink-mute)" }}
-          >
-            {e.rank <= 3 ? ["🥇", "🥈", "🥉"][e.rank - 1] : `#${e.rank}`}
-          </div>
-          <div>
-            <div className="font-semibold text-base text-ink">
-              @{e.username}
-            </div>
-            <div className="text-sm text-ink-mute mt-0.5">
-              {e.played.toLocaleString()} days played
-            </div>
-          </div>
-          <div className="tnum text-lg font-bold text-accent flex items-center gap-1.5">
-            {e.bestStreak}
-            <span className="text-md">🔥</span>
-          </div>
-        </motion.div>
-      ))}
-    </div>
+    <span className="num w-[30px] text-center text-[19px] leading-none text-ink" aria-label={`Rank ${rank}`}>
+      {rank}
+    </span>
   );
 }
 
 function EmptyState({ message }: { message: string }) {
   return (
-    <div className="py-12 px-6 text-center text-ink-mute text-base bg-cream rounded-4">
+    <div className="card px-6 py-12 text-center text-base font-medium text-muted">
       {message}
     </div>
   );
