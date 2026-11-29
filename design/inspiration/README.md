@@ -9,7 +9,7 @@ Everything from the Inspiration stage lives here: references, directions, AI exp
 | 2026-11-29 2:04 PM | Direction: **B "Big Board"** (split-flap, leading digit lands last), fused with the dark **theater / bright-lights** feel of the old daily page. |
 | 2026-11-29 2:05 PM | Logo concept: a **house-shaped sign** reading "GUESS THE PRICE" (ref `refs/joe-likes-logo-house-sign.png`). Name = Guess the Price; "pricetag" retired. |
 | 2026-11-29 2:13 PM | Logo = **option 2, full marquee red house**, with **no stake or legs**: just the house. Favicon = the **"$" house icon**. |
-| pending | Fusion take: B1 Marquee vs B2 Curtain Up (Kai recommends B1 + B2's five-footlight round counter). |
+| 2026-11-29 2:16 PM | B for sure, but **lighter, no curtain**. Play with the **FOR SALE → SOLD** sign (ref `refs/joe-likes-forsale-sold-sign.png`). Fable is writing B3 in `direction-b3.md`. |
 
 ## Map
 - `refs/current/`: screenshots of the current site (anti-references).
