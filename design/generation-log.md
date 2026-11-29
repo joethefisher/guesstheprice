@@ -85,3 +85,33 @@ Portrait phone screen filling the frame, no device bezel, no hands.
 ```
 UI design mockup, flat, high fidelity, brand identity board on a matte near-black background, arranged in a clean grid. Top left: the logo, the words "GUESS THE PRICE" stacked in three rows of split-flap display cells, off-white condensed bold capitals on dark cells with a horizontal split line through each. Top right: a square app icon, a single dark flap cell showing an off-white "$" with a split line and a thin amber bar beneath. Middle: six flat colour swatches in a row, near-black, charcoal, off-white, amber, green, red. Bottom left: a type specimen showing "Aa" in a heavy condensed grotesque and the numerals "$412,000" in tabular condensed bold. Bottom right: a small departures-board style table with three rows. No gradients, no glow, no shadows.
 ```
+
+
+## L-1 — 2026-11-29 14:07 · model chatgpt-image-latest · n=2 · high
+## L-2 — 2026-11-29 14:07 · model chatgpt-image-latest · n=2 · high
+- Refs: /Users/jobot/code/pricetag/idea/design/refs/joe-likes-logo-house-sign.png
+- Refs: /Users/jobot/code/pricetag/idea/design/refs/joe-likes-logo-house-sign.png
+- Outputs: L-2-1.png L-2-2.png 
+- Outputs: L-1-1.png L-1-2.png 
+- Verdict: (pending)
+
+- Verdict: (pending)
+```
+
+```
+Logo design, flat, high fidelity. Redesign the reference yard sign as a brand logo: the same die-cut house-silhouette sign with a chimney, on a thin wire H-stake, centred on a flat matte near-black background (#121416). The house-shaped sign is a lit sign box: a near-black face with a thick theater-red (#D7263D) border, and the words "GUESS THE PRICE" in three lines. "GUESS THE" is in bold white condensed sans-serif capitals, and "PRICE" is set in five split-flap display cells (off-white characters on dark flap cells with a horizontal split line). A row of small warm marquee bulbs (#FFE7A3) runs along the roof line only. No blurry glow gradients, no extra text.
+Logo design, flat, high fidelity. Redesign the reference yard sign as a brand logo: the same die-cut house-silhouette sign with a chimney, standing on a thin wire H-stake. The sign face is deep theater red (#D7263D) and outlined with a single row of evenly spaced warm white marquee light bulbs (#FFE7A3) that follow the house outline, like a Broadway marquee. The sign reads exactly "GUESS THE PRICE" in three stacked lines of bold, heavy, slightly condensed white sans-serif capitals, with no arrow. It is centred on a flat matte near-black background (#121416). The bulbs are drawn as crisp discs, each with a tight small halo only. No blurry glow gradients, no extra text, no 3D bevel.
+
+```
+
+```
+
+## L-3 — 2026-11-29 14:07 · model chatgpt-image-latest · n=1 · high
+- Refs: none
+- Outputs: L-3-1.png 
+- Verdict: (pending)
+
+```
+App icon design, flat, high fidelity, three icons side by side on a flat light grey background. Each is a rounded-square app icon with a matte near-black background (#121416). Each contains a simple house-silhouette sign shape with a chimney, in theater red (#D7263D), outlined with small warm white marquee bulbs (#FFE7A3). The centre of icon 1 is blank. Icon 2 holds a bold white "$". Icon 3 holds a bold white "?". Crisp vector shapes, no blurry glow gradients, no other text.
+
+```

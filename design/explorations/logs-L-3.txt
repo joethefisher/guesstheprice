@@ -1,0 +1,2 @@
+L-3-1.png
+usage: {'input_tokens': 120, 'input_tokens_details': {'image_tokens': 0, 'text_tokens': 120}, 'output_tokens': 6546, 'output_tokens_details': {'image_tokens': 6208, 'text_tokens': 338}, 'total_tokens': 6666}
