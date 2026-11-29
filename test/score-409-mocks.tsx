@@ -14,9 +14,15 @@ export function framerPassthrough() {
     void layout; void layoutId; void layoutDependency;
     return React.createElement(Tag, rest);
   };
+  const motionValue = (v: number) => ({ get: () => v, set: () => {}, on: () => () => {} });
   return {
     motion: new Proxy({} as Record<string, unknown>, { get: (_t, prop: string) => passthrough(prop) }),
     AnimatePresence: ({ children }: { children: React.ReactNode }) => children,
+    // Hooks/utilities used by the B3 sign (sway, jolt, reduced-motion).
+    useMotionValue: motionValue,
+    useReducedMotion: () => true,
+    useAnimationControls: () => ({ start: () => Promise.resolve(), stop: () => {} }),
+    animate: () => ({ stop: () => {} }),
   };
 }
 

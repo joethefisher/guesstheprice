@@ -1,7 +1,7 @@
 "use client";
 
-import { useState, useEffect, useCallback, useRef } from "react";
-import { motion, AnimatePresence } from "framer-motion";
+import { useState, useEffect, useCallback, useRef, type ReactNode } from "react";
+import { motion, AnimatePresence, useReducedMotion } from "framer-motion";
 import { Icon } from "./Icons";
 
 const SWIPE_THRESHOLD_PX = 40;
@@ -17,18 +17,31 @@ interface Props {
   overlayCount?: number;
   bandColor?: string;
   onIndexChange?: (idx: number) => void;
+  /** Left side of the flyer's bottom strip, e.g. "Atlanta, GA". */
+  caption?: ReactNode;
+  /** Photo box aspect ratio. B3 fixes it at 4:3. */
+  aspect?: string;
+  className?: string;
 }
 
-export function PhotoCarousel({ photos, overlayCount, bandColor = "#bfae93", onIndexChange }: Props) {
-  const [idx, setIdx] = useState(0);
+/**
+ * The window flyer (B3): the photo sits in a white card (6px mat, radius 10
+ * outside / 5 inside, noon shadow) at a fixed 4:3. Nothing is ever laid over
+ * the photo. The 36px bottom strip carries the town on the left and the photo
+ * count plus prev/next on the right. Swiping slides the next photo in from the
+ * right (220ms, transform only).
+ */
+export function PhotoCarousel({ photos, overlayCount, bandColor = "#C9D8E4", onIndexChange, caption, aspect = "4 / 3", className = "" }: Props) {
+  const [[idx, dir], setState] = useState<[number, number]>([0, 0]);
   const total = photos.length;
+  const reduced = useReducedMotion();
 
   const go = useCallback(
-    (dir: number) => {
-      setIdx((i) => {
-        const next = (i + dir + total) % total;
+    (d: number) => {
+      setState(([i]) => {
+        const next = (i + d + total) % total;
         onIndexChange?.(next);
-        return next;
+        return [next, d];
       });
     },
     [total, onIndexChange]
@@ -36,6 +49,8 @@ export function PhotoCarousel({ photos, overlayCount, bandColor = "#bfae93", onI
 
   useEffect(() => {
     const handler = (e: KeyboardEvent) => {
+      const el = e.target as HTMLElement | null;
+      if (el && (el.tagName === "INPUT" || el.tagName === "TEXTAREA")) return;
       if (e.key === "ArrowRight") go(1);
       if (e.key === "ArrowLeft") go(-1);
     };
@@ -43,9 +58,8 @@ export function PhotoCarousel({ photos, overlayCount, bandColor = "#bfae93", onI
     return () => window.removeEventListener("keydown", handler);
   }, [go]);
 
-  // Swipe tracking — commit at ±SWIPE_THRESHOLD_PX horizontal delta.
-  // Vertical delta larger than horizontal → treat as a page scroll and
-  // cancel the swipe so the carousel doesn't steal the scroll gesture.
+  // Swipe tracking: commit at ±SWIPE_THRESHOLD_PX horizontal delta. A larger
+  // vertical delta is a page scroll, so the carousel doesn't steal it.
   const touchRef = useRef<{ x: number; y: number } | null>(null);
   const onTouchStart = useCallback((e: React.TouchEvent) => {
     const t = e.touches[0];
@@ -66,115 +80,60 @@ export function PhotoCarousel({ photos, overlayCount, bandColor = "#bfae93", onI
     [go]
   );
 
-  if (!photos.length) {
-    return (
-      <div className="w-full h-full grid place-items-center" style={{ background: bandColor, color: "var(--ink-mute)" }}>
-        No photos
-      </div>
-    );
-  }
+  const shownTotal = overlayCount ?? total;
 
   return (
-    <div
-      className="relative w-full h-full overflow-hidden select-none"
-      style={{ background: bandColor, borderRadius: "inherit", touchAction: "pan-y" }}
-      onTouchStart={onTouchStart}
-      onTouchEnd={onTouchEnd}
-    >
-      {/* Photo crossfade */}
-      <AnimatePresence initial={false}>
-        <motion.div
-          key={idx}
-          initial={{ opacity: 0 }}
-          animate={{ opacity: 1 }}
-          exit={{ opacity: 0 }}
-          transition={{ duration: 0.36, ease: [0.32, 0.72, 0, 1] }}
-          className="absolute inset-0 bg-cover bg-center"
-          style={{ backgroundImage: `url(${photos[idx].url})` }}
-        />
-      </AnimatePresence>
-
-      {/* Legibility gradient */}
+    <div className={`flyer ${className}`}>
       <div
-        className="absolute inset-0 pointer-events-none"
-        style={{
-          background:
-            "linear-gradient(180deg, rgba(0,0,0,.32) 0%, rgba(0,0,0,0) 22%, rgba(0,0,0,0) 60%, rgba(0,0,0,.5) 100%)",
-        }}
-      />
-
-      {/* Arrow nav — hidden on phone where swipe takes over; the arrows
-          there would cover too much of the photo. */}
-      <button
-        onClick={() => go(-1)}
-        aria-label="Previous photo"
-        className="btn-icon absolute top-1/2 -translate-y-1/2 hidden md:grid"
-        style={{ left: 14, color: "var(--ink)", boxShadow: "0 4px 12px rgba(0,0,0,0.18)" }}
+        className="relative w-full overflow-hidden select-none"
+        style={{ aspectRatio: aspect, background: bandColor, borderRadius: 5, touchAction: "pan-y" }}
+        onTouchStart={onTouchStart}
+        onTouchEnd={onTouchEnd}
       >
-        <Icon.Arrow dir="left" size={20} />
-      </button>
-      <button
-        onClick={() => go(1)}
-        aria-label="Next photo"
-        className="btn-icon absolute top-1/2 -translate-y-1/2 hidden md:grid"
-        style={{ right: 14, color: "var(--ink)", boxShadow: "0 4px 12px rgba(0,0,0,0.18)" }}
-      >
-        <Icon.Arrow size={20} />
-      </button>
-
-      {/* Counter */}
-      <div
-        className="tnum absolute top-4 right-4 text-sm font-semibold"
-        style={{
-          background: "rgba(26,26,26,0.72)",
-          color: "var(--paper)",
-          padding: "6px 12px",
-          borderRadius: 999,
-          backdropFilter: "blur(8px)",
-          letterSpacing: "0.02em",
-        }}
-      >
-        {idx + 1} <span style={{ opacity: 0.55 }}>/</span> {overlayCount ?? total}
+        {photos.length ? (
+          <AnimatePresence initial={false} custom={dir}>
+            <motion.div
+              key={idx}
+              custom={dir}
+              initial={reduced || dir === 0 ? { opacity: 0 } : { x: dir > 0 ? "100%" : "-100%" }}
+              animate={{ x: 0, opacity: 1 }}
+              exit={reduced ? { opacity: 0 } : { x: dir > 0 ? "-100%" : "100%" }}
+              transition={{ duration: 0.22, ease: [0.2, 0, 0, 1] }}
+              className="absolute inset-0 bg-cover bg-center"
+              style={{ backgroundImage: `url(${photos[idx].url})` }}
+              role="img"
+              aria-label={photos[idx].caption ?? `Listing photo ${idx + 1} of ${shownTotal}`}
+            />
+          </AnimatePresence>
+        ) : (
+          <div className="absolute inset-0 grid place-items-center text-muted text-sm font-semibold">No photos</div>
+        )}
       </div>
 
-      {/* Dot pagination */}
-      <div
-        className="absolute bottom-[18px] left-1/2 -translate-x-1/2 flex gap-[6px]"
-        style={{
-          padding: "6px 10px",
-          background: "rgba(26,26,26,0.4)",
-          borderRadius: 999,
-          backdropFilter: "blur(8px)",
-        }}
-      >
-        {photos.map((_, i) => (
-          <button
-            key={i}
-            onClick={() => { setIdx(i); onIndexChange?.(i); }}
-            aria-label={`Photo ${i + 1}`}
-            style={{
-              // Hit area padded to ~32px tall around the 6px pill so each
-              // dot is individually tappable on touch.
-              padding: "13px 0",
-              background: "none",
-              border: 0,
-              cursor: "pointer",
-              display: "grid",
-              placeItems: "center",
-            }}
-          >
-            <span
-              style={{
-                display: "block",
-                width: i === idx ? 22 : 6,
-                height: 6,
-                borderRadius: 4,
-                background: i === idx ? "var(--paper)" : "rgba(247,244,238,0.5)",
-                transition: "all 280ms cubic-bezier(0.32,0.72,0,1)",
-              }}
-            />
-          </button>
-        ))}
+      {/* Bottom strip */}
+      <div className="flex h-[36px] items-center justify-between gap-2 pl-[6px] pr-0 pt-[6px]">
+        <div className="min-w-0 truncate text-[15px] font-extrabold leading-5 text-ink">{caption}</div>
+        {photos.length > 0 && (
+          <div className="flex flex-none items-center gap-1">
+            <button
+              onClick={() => go(-1)}
+              aria-label="Previous photo"
+              className="grid h-[30px] w-[30px] place-items-center rounded-[6px] text-ink hover:bg-sky"
+            >
+              <Icon.Arrow dir="left" size={18} />
+            </button>
+            <span className="num min-w-[44px] text-center text-[17px] leading-5 text-ink" aria-live="polite">
+              {idx + 1} / {shownTotal}
+            </span>
+            <button
+              onClick={() => go(1)}
+              aria-label="Next photo"
+              className="grid h-[30px] w-[30px] place-items-center rounded-[6px] text-ink hover:bg-sky"
+            >
+              <Icon.Arrow size={18} />
+            </button>
+          </div>
+        )}
       </div>
     </div>
   );

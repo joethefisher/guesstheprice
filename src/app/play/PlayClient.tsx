@@ -3,12 +3,23 @@
 import { useState, useEffect, useCallback, useRef } from "react";
 import { useRouter } from "next/navigation";
 import { useSession } from "next-auth/react";
-import { motion, AnimatePresence } from "framer-motion";
+import { motion, AnimatePresence, useMotionValue, animate } from "framer-motion";
 import { PhotoCarousel } from "@/components/PhotoCarousel";
 import { PriceSlider } from "@/components/PriceSlider";
 import { RevealOverlay } from "@/components/RevealOverlay";
 import { Wordmark } from "@/components/Wordmark";
-import { RoundPill, StreakFlame, ComboFlame, Stat } from "@/components/GameChips";
+import { RoundPill, StreakFlame, ComboFlame, Stat, FactsRow } from "@/components/GameChips";
+import { ForSaleSign } from "@/components/brand/ForSaleSign";
+import { FlapBoard, boardPrice } from "@/components/brand/FlapBoard";
+import { RevealRiders } from "@/components/RevealRiders";
+import { useMediaQuery } from "@/components/brand/useMediaQuery";
+import {
+  planReveal,
+  useRevealClock,
+  boardAt,
+  bullseyeBulbs,
+  digitCount,
+} from "@/components/brand/revealTimeline";
 import { YearSoldPill } from "@/components/YearSoldPill";
 import { Icon } from "@/components/Icons";
 import { MapPreviewCard } from "@/components/daily/map/MapPreviewCard";
@@ -64,6 +75,9 @@ export default function PlayClient({ initialListing }: Props) {
   const [reveal, setReveal] = useState<RoundResult | null>(null);
   const [guessTab, setGuessTab] = useState<GuessTab>("slider");
   const [typeInput, setTypeInput] = useState("");
+  // Bumped per reveal so the beat clock restarts each round.
+  const [revealRun, setRevealRun] = useState(0);
+  const signRef = useRef<HTMLDivElement>(null);
 
   // Load persisted state from localStorage on mount. (Saved-homes is loaded
   // by the useSavedHomes hook above — auth-aware, server-backed when signed in.)
@@ -183,6 +197,7 @@ export default function PlayClient({ initialListing }: Props) {
         exact: data.exact ?? null,
       };
       setReveal(result);
+      setRevealRun((n) => n + 1);
       setHistory((prev) => [...prev, result]);
       events.roundSubmitted({
         round_number: roundIdx + 1,
@@ -190,7 +205,7 @@ export default function PlayClient({ initialListing }: Props) {
         tier: data.tier,
       });
     } catch {
-      setScoreError("Couldn't score your guess — please try again.");
+      setScoreError("Couldn't score your guess. Please try again.");
     } finally {
       setSubmitting(false);
       // In finally: the 409 branch returns early from the try.
@@ -293,15 +308,58 @@ export default function PlayClient({ initialListing }: Props) {
     ? savedHomes.some((s) => s.listingId === listing.id)
     : false;
 
+  // ── B3 sign: the board shows your guess; on reveal SOLD slaps across it
+  // and the real price flips in, leading digit last.
+  const guessText = hasInteracted ? boardPrice(displayGuess) : "$???,???";
+  const targetText = reveal ? boardPrice(reveal.actualPrice) : guessText;
+  const plan = reveal ? planReveal(digitCount(targetText), roundIdx > 0) : null;
+  const { t, skip, reduced } = useRevealClock(!!reveal, plan, revealRun);
+  const board = reveal && plan && t >= 0 ? boardAt(t, plan, boardPrice(reveal.guess), targetText) : { text: guessText, spin: [] };
+  const isBullseye = reveal?.tier === "expert";
+  const wayOff = reveal ? reveal.tier === "off" || reveal.tier === "yikes" : false;
+  const bulbs = reveal && plan ? bullseyeBulbs(t, plan, isBullseye) : null;
+  const revealing = !!reveal && !!plan && t >= 0 && t < plan.end;
+  const desktop = useMediaQuery("(min-width: 1024px)");
+
+  // Sway: the sign swings on its hooks while you drag, up to 1.5deg,
+  // proportional to drag speed, settling in 300ms when you stop.
+  const sway = useMotionValue(0);
+  const lastGuess = useRef<{ v: number; at: number } | null>(null);
+  const swayTimer = useRef<number | null>(null);
+  useEffect(() => {
+    if (reduced || reveal || !hasInteracted) return;
+    const now = performance.now();
+    const prev = lastGuess.current;
+    lastGuess.current = { v: guess, at: now };
+    if (!prev) return;
+    const dt = Math.max(16, now - prev.at);
+    const dLog = Math.log(guess) - Math.log(prev.v);
+    const angle = Math.max(-1.5, Math.min(1.5, (dLog / dt) * 400));
+    animate(sway, -angle, { duration: 0.08, ease: "linear" });
+    if (swayTimer.current) window.clearTimeout(swayTimer.current);
+    swayTimer.current = window.setTimeout(() => {
+      animate(sway, 0, { duration: 0.3, ease: [0.34, 1.56, 0.64, 1] });
+    }, 90);
+  }, [guess, reduced, reveal, hasInteracted, sway]);
+
+  // Bring the sign into view when the reveal starts (mobile: it sits under
+  // the photo, the button you just pressed is below it).
+  useEffect(() => {
+    if (!reveal || !signRef.current) return;
+    const r = signRef.current.getBoundingClientRect();
+    if (typeof window !== "undefined" && (r.top < 56 || r.bottom > window.innerHeight * 0.75)) {
+      signRef.current.scrollIntoView({ block: "center", behavior: reduced ? "auto" : "smooth" });
+    }
+  }, [reveal, reduced]);
+
   if (loading) return <DailyMapsProvider><PlaySkeleton /></DailyMapsProvider>;
   if (listingError) {
     return (
-      <div className="min-h-screen flex flex-col items-center justify-center gap-5 bg-paper">
-        <div className="eyebrow">Connection issue</div>
+      <div className="min-h-screen flex flex-col items-center justify-center gap-4 bg-sky px-6 text-center">
         <h2 className="h2 text-ink">
-          Couldn't load a listing.
+          Couldn&apos;t load a listing.
         </h2>
-        <p className="body text-ink-mute m-0">
+        <p className="body text-muted m-0">
           Check your connection and try again.
         </p>
         <button
@@ -311,7 +369,7 @@ export default function PlayClient({ initialListing }: Props) {
           Try another home
         </button>
         <button
-          className="btn btn-secondary text-sm"
+          className="btn btn-secondary"
           onClick={() => router.push("/")}
         >
           Back to home
@@ -321,30 +379,29 @@ export default function PlayClient({ initialListing }: Props) {
   }
   if (!listing) return null;
 
+  const town = `${listing.neighborhood ? `${listing.neighborhood}, ` : ""}${listing.city}, ${listing.state}`;
+  const totalScore = history.reduce((s, r) => s + r.score, 0);
+
   return (
     <DailyMapsProvider>
-    <div className="min-h-screen flex flex-col bg-paper">
-      {/* Top bar — on phone, hide the ComboFlame + StreakFlame chips so
-          the Wordmark + Round pill + two icon buttons fit on one row.
-          Combo state is still visible on streak animations. */}
-      <header className="flex items-center justify-between px-4 md:px-7 py-3 md:py-4 shrink-0 border-b border-rule gap-2">
-        <div className="flex items-center gap-2 md:gap-4 min-w-0">
-          <button onClick={() => router.push("/")} className="cursor-pointer" aria-label="Go to home">
-            <Wordmark size={18} />
-          </button>
+    <div className="min-h-screen flex flex-col bg-sky">
+      {/* Header: "$" house at left, round counter, saved heart, exit. */}
+      <header className="flex items-center justify-between gap-2 px-3 md:px-8 py-2.5 md:py-3 shrink-0">
+        <div className="flex items-center gap-3 md:gap-5 min-w-0">
+          <Wordmark variant="mark" />
           <RoundPill current={roundIdx + 1} total={TOTAL_ROUNDS} />
-          <div className="hidden sm:flex items-center gap-4">
+          <div className="hidden sm:flex items-center gap-2">
             <ComboFlame key={combo} combo={combo} />
             {streak > 0 && <StreakFlame count={streak} />}
           </div>
         </div>
-        {history.length > 0 && (
-          <div className="hidden md:block tnum text-sm font-bold text-ink absolute left-1/2 -translate-x-1/2">
-            {history.reduce((s, r) => s + r.score, 0)}
-            <span className="font-normal text-ink-mute ml-1">pts</span>
-          </div>
-        )}
         <div className="flex items-center gap-2 flex-none">
+          {history.length > 0 && (
+            <div className="hidden sm:flex items-baseline gap-1 mr-2 text-ink">
+              <span className="num text-[22px] leading-6">{totalScore}</span>
+              <span className="text-xs font-semibold text-muted">pts</span>
+            </div>
+          )}
           <button
             className="btn-icon cursor-pointer"
             aria-label={isAlreadySaved ? "Remove saved home" : "Save home"}
@@ -362,171 +419,192 @@ export default function PlayClient({ initialListing }: Props) {
         </div>
       </header>
 
-      {/* Game layout: stacks vertically on phones, splits into the two-column
-          side-by-side layout at md+ (768px) where there's horizontal room. */}
-      <main className="flex-1 flex flex-col md:grid md:grid-cols-[1.55fr_1fr]">
-        {/* Photo column — capped height on mobile so the guess panel is
-            reachable without a long scroll; fills the column at md+. */}
-        <div className="relative p-4 md:p-7 h-[52vh] md:h-auto">
-          <div className="h-full rounded-5 overflow-hidden">
-            <PhotoCarousel photos={listing.photos} />
-          </div>
+      {/* Game layout: stacked on phones; at lg+ the photo takes the left 60%
+          and the sign, facts and slider stack on the right, so the sign
+          stays beside the photo. */}
+      <main
+        className="flex-1 flex flex-col lg:grid lg:grid-cols-[60fr_40fr] lg:gap-8 px-3 md:px-8 pb-8 lg:items-start"
+        onClick={revealing ? skip : undefined}
+      >
+        <div className="lg:sticky lg:top-4">
+          <PhotoCarousel photos={listing.photos} caption={town} />
         </div>
 
-        {/* Guess panel — divider becomes a top border on mobile, left
-            border at md+ where the columns sit next to each other. */}
-        <div className="flex flex-col pt-4 md:pt-7 pr-4 md:pr-8 pb-4 md:pb-7 border-t md:border-t-0 md:border-l border-rule">
-          <div className="flex-1 overflow-y-auto px-4 md:pl-7 md:pr-0">
-            <div className="flex items-center justify-between gap-3 mb-2">
-              <div className="eyebrow">Listed in {listing.city}</div>
-              <YearSoldPill year={listing.yearSold} />
-            </div>
-            <h2 className="h3 mb-4">
-              {listing.neighborhood ? `${listing.neighborhood}, ` : ""}
-              {listing.city}, {listing.state}
-            </h2>
+        <div className="flex flex-col mt-4 lg:mt-0 min-w-0">
+          {/* Facts row */}
+          <div className="flex items-center justify-between gap-3 mb-3">
+            <h1 className="text-[17px] leading-6 font-extrabold text-ink m-0 min-w-0 truncate lg:text-title">
+              {listing.homeType ? formatHomeType(listing.homeType) : "Home"} in {listing.city}
+            </h1>
+            <YearSoldPill year={listing.yearSold} />
+          </div>
+          <FactsRow className="card py-2.5">
+            <Stat icon={Icon.Bed} label="beds" value={listing.beds === 0 ? "Studio" : listing.beds} />
+            <Stat icon={Icon.Bath} label="baths" value={listing.baths} />
+            {listing.sqft ? <Stat icon={Icon.Sqft} label="sqft" value={listing.sqft.toLocaleString()} /> : null}
+            {listing.lotSqft ? <Stat icon={Icon.Lot} label="lot" value={listing.lotSqft.toLocaleString()} /> : null}
+            {listing.yearBuilt ? <Stat icon={Icon.Year} label="built" value={listing.yearBuilt} /> : null}
+          </FactsRow>
 
-            {/* Property stats */}
-            <div className="flex flex-wrap gap-x-6 sm:gap-x-5 gap-y-2.5 mb-5">
-              <Stat
-                icon={Icon.Bed}
-                label="beds"
-                value={listing.beds === 0 ? "Studio" : listing.beds}
-              />
-              <Stat icon={Icon.Bath} label="baths" value={listing.baths} />
-              {listing.sqft && (
-                <Stat
-                  icon={Icon.Sqft}
-                  label="sqft"
-                  value={listing.sqft.toLocaleString()}
+          {/* The sign */}
+          <div ref={signRef} className="mt-5 flex justify-center">
+            <ForSaleSign
+              testId="for-sale-sign"
+              className="w-full max-w-[400px] lg:max-w-[520px]"
+              large={desktop}
+              sway={sway}
+              sold={reveal ? (reduced ? "on" : "slap") : "none"}
+              soldDelay={plan ? plan.slapStart / 1000 : 0}
+              soldAngle={wayOff ? -11 : -9}
+              joltKey={reveal && !reduced ? revealRun : 0}
+              joltDelay={plan ? plan.slapLand / 1000 : 0}
+              kickKey={reveal && plan && t >= plan.lead && t !== Number.POSITIVE_INFINITY ? revealRun : 0}
+              bulbs={bulbs}
+              bulbStepMs={bulbs === "chase" ? 150 : 20}
+              board={
+                <FlapBoard
+                  text={board.text}
+                  spin={board.spin}
+                  size={desktop ? "xxl" : "xl"}
+                  testId="price-board"
+                  label={reveal ? `Listed at ${formatPrice(reveal.actualPrice)}` : hasInteracted ? `Your guess ${formatPrice(displayGuess)}` : "No guess yet"}
                 />
-              )}
-              {listing.yearBuilt && (
-                <Stat icon={Icon.Year} label="built" value={listing.yearBuilt} />
-              )}
-              {listing.lotSqft && (
-                <Stat
-                  icon={Icon.Lot}
-                  label="lot sqft"
-                  value={listing.lotSqft.toLocaleString()}
-                />
-              )}
-            </div>
+              }
+              riders={
+                reveal && plan ? (
+                  <RevealRiders result={reveal} t={t} plan={plan} />
+                ) : null
+              }
+            />
+          </div>
 
-            <hr className="hairline mt-2 mb-7 md:mt-0 md:mb-5" />
+          <AnimatePresence mode="wait" initial={false}>
+            {!reveal ? (
+              <motion.div
+                key="controls"
+                initial={{ opacity: 0, y: 8 }}
+                animate={{ opacity: 1, y: 0 }}
+                exit={{ opacity: 0, y: 24 }}
+                transition={{ duration: 0.16, ease: [0.2, 0, 0, 1] }}
+                className="flex flex-col"
+              >
+                {/* Mode tabs: slider or type a number */}
+                <div className="mt-5 grid grid-cols-2 gap-1 rounded-[10px] bg-surface p-1 shadow-[0_3px_0_var(--noon)]" role="tablist" aria-label="How to guess">
+                  {(["slider", "type"] as GuessTab[]).map((tab) => (
+                    <button
+                      key={tab}
+                      role="tab"
+                      aria-selected={guessTab === tab}
+                      onClick={() => setGuessTab(tab)}
+                      className={`h-9 rounded-[7px] text-[13px] font-bold cursor-pointer transition-colors duration-150 ${
+                        guessTab === tab ? "bg-ink text-sign-cream" : "bg-transparent text-muted hover:text-ink"
+                      }`}
+                    >
+                      {tab === "slider" ? "Slider" : "Type a number"}
+                    </button>
+                  ))}
+                </div>
 
-            {/* Guess display */}
-            <div className="eyebrow mb-2">Your guess</div>
-            <div
-              className={`display tnum mb-4 text-display-l leading-none transition-colors duration-200 ${
-                hasInteracted ? "text-ink" : "text-ink-quiet"
-              }`}
-            >
-              {hasInteracted ? formatPrice(displayGuess) : "$———"}
-            </div>
+                <div className="mt-3">
+                  {guessTab === "slider" ? (
+                    <PriceSlider
+                      value={guess}
+                      onChange={(v) => {
+                        setGuess(v);
+                        setHasInteracted(true);
+                      }}
+                      locked={submitting}
+                    />
+                  ) : (
+                    <input
+                      type="text"
+                      inputMode="numeric"
+                      value={typeInput}
+                      onChange={(e) => {
+                        setTypeInput(e.target.value);
+                        if (parsePrice(e.target.value)) setHasInteracted(true);
+                      }}
+                      placeholder="Enter price (e.g. 1250000)"
+                      aria-label="Enter your price guess"
+                      className="num w-full h-[52px] px-4 rounded-[10px] bg-surface text-[22px] text-ink outline-none shadow-[0_3px_0_var(--noon)] placeholder:font-words placeholder:text-[15px] placeholder:font-medium placeholder:text-muted focus:shadow-[inset_0_0_0_2px_var(--ink)]"
+                    />
+                  )}
+                </div>
 
-            {/* Mode tabs */}
-            <div className="flex gap-1 mb-4">
-              {(["slider", "type"] as GuessTab[]).map((tab) => (
-                <button
-                  key={tab}
-                  onClick={() => setGuessTab(tab)}
-                  className={`caption rounded-pill px-3.5 py-1.5 text-xs font-semibold tracking-[0.1em] cursor-pointer transition-all duration-200 ${
-                    guessTab === tab ? "bg-ink text-paper" : "bg-ink-06 text-ink-mute"
-                  }`}
-                >
-                  {tab === "slider" ? "Slider" : "Type a number"}
-                </button>
-              ))}
-            </div>
-
-            {guessTab === "slider" ? (
-              <PriceSlider
-                value={guess}
-                onChange={(v) => {
-                  setGuess(v);
-                  setHasInteracted(true);
-                }}
-                locked={submitting}
-              />
+                {/* CTA row */}
+                <div className="flex flex-col gap-3 mt-4">
+                  {swapNotice && (
+                    <div className="text-sm text-muted font-semibold" role="status">
+                      {swapNotice}
+                    </div>
+                  )}
+                  {scoreError && (
+                    <div className="text-sm text-ink font-semibold">
+                      {scoreError}
+                    </div>
+                  )}
+                  <div className="flex gap-3">
+                    <button
+                      onClick={handleSubmit}
+                      disabled={!hasInteracted || submitting || (guessTab === "type" && !parsePrice(typeInput))}
+                      className="btn btn-primary flex-1 justify-center"
+                    >
+                      <span>{submitting ? "Scoring…" : "Lock it in"}</span>
+                    </button>
+                    <button
+                      onClick={handleSkip}
+                      className="btn btn-secondary px-5"
+                    >
+                      Skip
+                    </button>
+                  </div>
+                </div>
+              </motion.div>
             ) : (
-              <input
-                type="text"
-                inputMode="numeric"
-                value={typeInput}
-                onChange={(e) => {
-                  setTypeInput(e.target.value);
-                  if (parsePrice(e.target.value)) setHasInteracted(true);
-                }}
-                placeholder="Enter price (e.g. 1250000)"
-                aria-label="Enter your price guess"
-                className="tnum w-full px-4 py-3.5 rounded-2 border-[1.5px] border-rule bg-paper text-md font-semibold outline-none mt-2"
-              />
-            )}
-
-            {/* Neighborhood map preview */}
-            {listing.map && (
-              <div className="mt-[18px]">
-                <MapPreviewCard
-                  listingId={listing.id}
-                  city={listing.city}
-                  state={listing.state}
-                  neighborhood={listing.neighborhood}
-                  map={listing.map}
-                  revealed={false}
+              <motion.div
+                key="reveal"
+                initial={false}
+                animate={{ opacity: 1 }}
+                className="flex flex-col"
+              >
+                <RevealOverlay
+                  key={`reveal-${revealRun}`}
+                  result={reveal}
+                  listing={listing}
+                  roundNumber={roundIdx + 1}
+                  totalRounds={TOTAL_ROUNDS}
+                  onNext={handleNext}
+                  onSave={(home) => { addSavedHome(home); events.homeSaved({ source: "reveal" }); }}
+                  alreadySaved={isAlreadySaved}
+                  visible={!!plan && t >= plan.nextIn}
                 />
-              </div>
+              </motion.div>
             )}
-          </div>
+          </AnimatePresence>
 
-          {/* CTA row */}
-          <div className="flex flex-col gap-3 mt-6 px-4 md:pl-7 md:pr-0">
-            {swapNotice && (
-              <div className="text-sm text-ink-mute font-medium" role="status">
-                {swapNotice}
-              </div>
-            )}
-            {scoreError && (
-              <div className="text-sm text-flag font-medium">
-                {scoreError}
-              </div>
-            )}
-            <button
-              onClick={handleSubmit}
-              disabled={!hasInteracted || submitting || (guessTab === "type" && !parsePrice(typeInput))}
-              className="btn btn-primary text-md justify-between"
-            >
-              <span>{submitting ? "Scoring…" : "Lock it in"}</span>
-              <span>→</span>
-            </button>
-            <button
-              onClick={handleSkip}
-              className="btn btn-secondary text-sm"
-            >
-              Skip
-            </button>
-          </div>
+          {/* Neighborhood map preview */}
+          {listing.map && !reveal && (
+            <div className="mt-6">
+              <MapPreviewCard
+                listingId={listing.id}
+                city={listing.city}
+                state={listing.state}
+                neighborhood={listing.neighborhood}
+                map={listing.map}
+                revealed={false}
+              />
+            </div>
+          )}
         </div>
       </main>
-
-      {/* Reveal overlay */}
-      <AnimatePresence>
-        {reveal && listing && (
-          <RevealOverlay
-            key="reveal"
-            result={reveal}
-            listing={listing}
-            roundNumber={roundIdx + 1}
-            totalRounds={TOTAL_ROUNDS}
-            onNext={handleNext}
-            onSave={(home) => { addSavedHome(home); events.homeSaved({ source: "reveal" }); }}
-            alreadySaved={isAlreadySaved}
-          />
-        )}
-      </AnimatePresence>
     </div>
     </DailyMapsProvider>
   );
+}
+
+function formatHomeType(t: string): string {
+  const s = t.replace(/_/g, " ").toLowerCase();
+  return s.charAt(0).toUpperCase() + s.slice(1);
 }
 
 function safeSetItem(key: string, value: string) {
@@ -540,16 +618,15 @@ function parsePrice(s: string): number | null {
 
 function PlaySkeleton() {
   return (
-    <div className="min-h-screen flex flex-col md:grid md:grid-cols-[1.55fr_1fr] bg-paper">
-      <div className="p-4 md:p-7 h-[52vh] md:h-auto">
-        <div className="h-full bg-cream rounded-5" />
+    <div className="min-h-screen bg-sky px-3 md:px-8 pt-[66px] lg:grid lg:grid-cols-[60fr_40fr] lg:gap-8" aria-busy="true">
+      <div className="flyer">
+        <div className="w-full bg-[#D3E3EF]" style={{ aspectRatio: "4 / 3", borderRadius: 5 }} />
+        <div className="h-[30px]" />
       </div>
-      <div className="p-4 md:p-7">
-        <div className="h-3 w-[40%] bg-cream rounded-md mb-4" />
-        <div className="h-8 w-[80%] bg-cream rounded-lg mb-6" />
-        <div className="h-16 w-[70%] bg-cream rounded-lg" />
+      <div className="mt-4 lg:mt-0 flex flex-col items-center">
+        <div className="h-[56px] w-full card" />
+        <div className="mt-8 h-[130px] w-full max-w-[360px] rounded-sign" style={{ background: "var(--sign-red)", opacity: 0.25 }} />
       </div>
     </div>
   );
 }
-

@@ -3,120 +3,96 @@
 import { Icon } from "./Icons";
 import { comboMultiplier } from "@/lib/game";
 
+/** Fact: value in Archivo, label beneath in Montserrat SemiBold. */
 export function Stat({
   icon: IconComp,
   label,
   value,
+  night = false,
 }: {
   icon: React.ComponentType<{ size?: number }>;
   label: string;
   value: string | number;
+  night?: boolean;
 }) {
   return (
-    <div className="flex items-center gap-2 text-ink">
-      <span className="text-ink-mute">
-        <IconComp size={16} />
+    <div className="flex min-w-0 flex-col items-center gap-[2px] px-1 text-center">
+      <span className="flex items-center gap-[5px]">
+        <span className={night ? "text-night-muted" : "text-muted"} aria-hidden="true">
+          <IconComp size={14} />
+        </span>
+        <span className={`num text-[20px] leading-6 ${night ? "text-night-ink" : "text-ink"}`}>{value}</span>
       </span>
-      <span className="tnum font-semibold text-base">{value}</span>
-      <span className="text-sm text-ink-mute tracking-[0.02em]">{label}</span>
+      <span className={`text-xs font-semibold ${night ? "text-night-muted" : "text-muted"}`}>{label}</span>
+    </div>
+  );
+}
+
+/** The B3 facts row: columns with hairline dividers. */
+export function FactsRow({ children, night = false, className = "" }: { children: React.ReactNode; night?: boolean; className?: string }) {
+  return (
+    <div
+      className={`grid auto-cols-fr grid-flow-col divide-x ${night ? "divide-night-hairline" : "divide-hairline/60"} ${className}`}
+    >
+      {children}
     </div>
   );
 }
 
 export function StreakFlame({ count }: { count: number }) {
   return (
-    <div className="inline-flex items-center gap-[6px] tnum rounded-pill bg-cream text-accent font-bold text-sm px-[11px] py-[5px]">
-      <span className="inline-flex animate-flame-flicker">
+    <div className="inline-flex items-center gap-[6px] rounded-[6px] bg-surface px-[9px] py-[3px] text-ink shadow-[0_3px_0_var(--noon)]" aria-label={`${count} game streak`}>
+      <span className="text-muted" aria-hidden="true">
         <Icon.Flame size={14} />
       </span>
-      {count}
+      <span className="num text-[17px] leading-5">{count}</span>
     </div>
   );
 }
 
+/** Round counter "2 / 5" in Archivo. Reads as "Round 2 / 5". */
 export function RoundPill({ current, total }: { current: number; total: number }) {
   return (
-    <div className="caption tnum inline-flex items-center gap-2 rounded-pill bg-ink-06 text-ink text-xs font-bold tracking-[0.1em] px-3 py-[6px]">
-      ROUND <span>{String(current).padStart(2, "0")}</span>
-      <span className="opacity-40">/</span>
-      <span className="opacity-[0.55]">{String(total).padStart(2, "0")}</span>
+    <div className="inline-flex items-baseline gap-[6px] text-ink">
+      <span className="text-xs font-semibold text-muted">Round</span>
+      <span className="num text-[22px] leading-6">
+        <span>{current}</span>
+        <span className="text-muted"> / {total}</span>
+      </span>
     </div>
   );
 }
 
 export function ComboFlame({ combo }: { combo: number }) {
   if (combo < 2) return null;
-
-  const isOnFire = combo >= 3;
-  const isUnreal = combo >= 5;
-  const isGoated = combo >= 7;
-
   const multiplier = comboMultiplier(combo);
-  const flameColor = combo < 3 ? "var(--gold)" : "var(--accent)";
-  const flameScale = isGoated ? 1.6 : isUnreal ? 1.5 : isOnFire ? 1.4 : 1.2;
-
   return (
     <div
-      className={`inline-flex items-center gap-[6px] tnum rounded-pill font-bold text-sm px-[11px] py-[5px] ${
-        isGoated ? "bg-[rgba(255,92,57,0.12)]" : "bg-cream"
-      }`}
-      style={{
-        color: flameColor,
-        animation: "comboPulse 200ms ease-out 1",
-      }}
+      className="inline-flex items-center gap-[6px] rounded-[6px] bg-ink px-[9px] py-[3px] text-sign-cream"
+      style={{ animation: "comboPulse 200ms ease-out 1" }}
+      aria-label={`Combo multiplier ${multiplier.toFixed(1)}`}
     >
-      <span
-        className="inline-flex relative animate-flame-flicker"
-        style={{
-          transform: `scale(${flameScale})`,
-          transformOrigin: "center bottom",
-          filter: isOnFire ? "drop-shadow(0 0 6px var(--accent))" : undefined,
-        }}
-      >
-        <Icon.Flame size={14} />
-
-        {/* Ember sparks for UNREAL (×2.0) and GOATED (×3.0) */}
-        {isUnreal && (
-          <>
-            <span style={{ position: "absolute", top: -1, left: "25%", width: 3, height: 3, borderRadius: "50%", background: "var(--gold)", animation: "emberFloat 0.9s ease-out infinite" }} />
-            <span style={{ position: "absolute", top: -1, left: "55%", width: 2, height: 2, borderRadius: "50%", background: "var(--accent)", animation: "emberFloat 0.9s ease-out 0.3s infinite" }} />
-            <span style={{ position: "absolute", top: -1, left: "40%", width: 2, height: 2, borderRadius: "50%", background: "var(--gold)", animation: "emberFloat 0.9s ease-out 0.6s infinite" }} />
-          </>
-        )}
-
-        {/* Rotating ring of fire for GOATED (×3.0) */}
-        {isGoated && (
-          <span style={{
-            position: "absolute",
-            top: "50%",
-            left: "50%",
-            width: 26,
-            height: 26,
-            borderRadius: "50%",
-            border: "1.5px dashed var(--accent)",
-            opacity: 0.55,
-            animation: "ringRotate 2s linear infinite",
-          }} />
-        )}
-      </span>
-
-      <span className="display text-sm">×{multiplier.toFixed(1)}</span>
+      <Icon.Flame size={14} />
+      <span className="num text-[17px] leading-5">×{multiplier.toFixed(1)}</span>
     </div>
   );
 }
 
+/** Tier label + tone. Bullseye is yellow, close tiers green, misses slate. */
+export const TIER_RIDER: Record<string, { label: string; tone: "sold" | "hit" | "miss" }> = {
+  expert: { label: "Bullseye", tone: "sold" },
+  nailed: { label: "Nailed it", tone: "hit" },
+  solid: { label: "Close", tone: "hit" },
+  ballpark: { label: "Ballpark", tone: "miss" },
+  off: { label: "Way off", tone: "miss" },
+  yikes: { label: "Way off", tone: "miss" },
+};
+
 export function TierBadge({ tier }: { tier: string }) {
-  const cfg: Record<string, { label: string; bg: string }> = {
-    expert:   { label: "Bullseye",  bg: "bg-moss" },
-    nailed:   { label: "Nailed it", bg: "bg-moss" },
-    solid:    { label: "Solid",     bg: "bg-moss" },
-    ballpark: { label: "Ballpark",  bg: "bg-gold" },
-    off:      { label: "Off",       bg: "bg-flag" },
-    yikes:    { label: "Yikes",     bg: "bg-flag" },
-  };
-  const c = cfg[tier] ?? cfg.off;
+  const c = TIER_RIDER[tier] ?? TIER_RIDER.off;
+  const bg = c.tone === "sold" ? "bg-sign-sold text-sign-rail" : c.tone === "hit" ? "bg-hit text-white" : "bg-miss text-white";
   return (
-    <div className={`caption rounded-pill text-white text-xs font-bold tracking-[0.12em] px-3 py-[5px] ${c.bg}`}>
+    <div className={`inline-flex rounded-[3px] px-[10px] py-[3px] text-[13px] font-extrabold uppercase leading-5 tracking-[0.02em] ${bg}`}>
       {c.label}
     </div>
   );

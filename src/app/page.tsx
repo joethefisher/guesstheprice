@@ -1,6 +1,6 @@
 import { LandingClient } from "@/components/LandingClient";
 import { getRecentStats } from "@/lib/landing-stats";
-import { getHeroPool, getTopScorer } from "@/lib/landing-data";
+import { getHeroPool, getTopScorer, getRevealDemo } from "@/lib/landing-data";
 export type { RecentStats } from "@/lib/landing-stats";
 
 // ISR — page is regenerated at most once per 60s. Cuts TTFB from ~600-1200ms
@@ -13,10 +13,11 @@ export const revalidate = 60;
 export default async function HomePage() {
   // All three data sources are independently cached; running them in parallel
   // keeps landing TTFB tight even on a full cache miss.
-  const [heroPool, topScorer, recentStats] = await Promise.all([
+  const [heroPool, topScorer, recentStats, revealDemo] = await Promise.all([
     getHeroPool(),
     getTopScorer(),
     getRecentStats(),
+    getRevealDemo(),
   ]);
 
   // Pick a random hero from the cached pool so visitors in the same 5-minute
@@ -30,6 +31,7 @@ export default async function HomePage() {
       heroLocation={hero ? { neighborhood: hero.neighborhood, city: hero.city, state: hero.state } : null}
       topScorer={topScorer}
       recentStats={recentStats}
+      revealDemo={revealDemo}
     />
   );
 }

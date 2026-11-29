@@ -1,9 +1,15 @@
 "use client";
 
+import { useEffect, useState } from "react";
+import Link from "next/link";
 import Image from "next/image";
 import { motion } from "framer-motion";
-import { Wordmark } from "./Wordmark";
+import { Logo } from "./brand/Logo";
+import { useHomeDemo, HomeSign, type DemoHouse } from "./brand/HomeSignDemo";
+import { TodayButton } from "./brand/TodayButton";
+import { useMediaQuery } from "./brand/useMediaQuery";
 import { UserMenu } from "./UserMenu";
+import { loadStorage, getTodayET } from "@/lib/daily/service";
 import type { RecentStats } from "@/app/page";
 
 const FALLBACK_HERO_URL =
@@ -20,15 +26,13 @@ const SPARK_H = 28;
 function buildSparkline(series: RecentStats["last7Days"]): { line: string; tail: string } | null {
   const valid = series.some((d) => d.accuracy != null);
   if (!valid) return null;
-  let last = 0.5; // sensible default until we see real data
+  let last = 0.5;
   const xs = series.map((_, i) => (i / (series.length - 1)) * SPARK_W);
   const ys = series.map((d) => {
     if (d.accuracy != null) last = d.accuracy;
-    // Higher accuracy = closer to top (lower y). Map [0,1] → [SPARK_H, 0].
     return SPARK_H - last * SPARK_H;
   });
   const line = xs.map((x, i) => `${x.toFixed(1)},${ys[i].toFixed(1)}`).join(" ");
-  // Last two segments get the accent stroke — same visual rhythm as the prior static spark.
   const tail = xs.slice(-3).map((x, i) => `${x.toFixed(1)},${ys[ys.length - 3 + i].toFixed(1)}`).join(" ");
   return { line, tail };
 }
@@ -49,208 +53,178 @@ interface Props {
   heroLocation: HeroLocation | null;
   topScorer: TopScorer | null;
   recentStats: RecentStats;
+  /** Recent daily houses for the demo reveal (may be empty). */
+  revealDemo?: DemoHouse[];
   onPlay: () => void;
   onDaily: () => void;
   onLeaderboard: () => void;
   onSaved: () => void;
 }
 
-export function LandingScreen({ heroPhotoUrl, heroLocation, topScorer, recentStats, onPlay, onDaily, onLeaderboard, onSaved }: Props) {
-  const photoUrl = heroPhotoUrl ?? FALLBACK_HERO_URL;
-  const locationLabel = heroLocation
-    ? [heroLocation.neighborhood, heroLocation.city, heroLocation.state].filter(Boolean).join(", ")
-    : "Carbon Beach · Malibu, CA";
+/**
+ * Home (B3): the sidewalk. Logo, headline, the two doors (PLAY 5 HOUSES and
+ * the night-coloured TODAY'S HOUSE), and a flyer with the sign on its full
+ * white post standing in a lawn band. The sign performs the reveal.
+ */
+export function LandingScreen({ heroPhotoUrl, heroLocation, topScorer, recentStats, revealDemo = [], onPlay, onDaily, onLeaderboard, onSaved }: Props) {
+  const demo = useHomeDemo(revealDemo);
+  const desktop = useMediaQuery("(min-width: 1024px)");
+  const photoUrl = demo.house?.photoUrl ?? heroPhotoUrl ?? FALLBACK_HERO_URL;
+  const place = demo.house ?? heroLocation;
+  const locationLabel = place
+    ? [place.neighborhood, place.city, place.state].filter(Boolean).join(", ")
+    : "Malibu, CA";
 
   const accuracyPct = recentStats.recentAccuracy != null
     ? Math.round(recentStats.recentAccuracy * 100)
     : null;
   const spark = buildSparkline(recentStats.last7Days);
 
+  // Streak on the TODAY'S HOUSE button once today's daily is played.
+  const [streak, setStreak] = useState<number | null>(null);
+  useEffect(() => {
+    try {
+      const s = loadStorage();
+      if (s.lastPlayedDateET === getTodayET()) setStreak(s.currentStreak);
+    } catch { /* storage unavailable */ }
+  }, []);
+
   return (
-    <div className="relative w-full h-[100dvh] overflow-hidden bg-paper">
-      {/* Hero photo */}
-      <div className="absolute inset-0 overflow-hidden">
-        <Image
-          src={photoUrl}
-          alt=""
-          fill
-          priority
-          // Lets Vercel's image CDN resize the source (R2 or Unsplash) and serve
-          // a per-device-width WebP from the edge — typically 60-80% smaller than
-          // the raw source and cached after the first request.
-          sizes="100vw"
-          quality={80}
-          className="object-cover object-center"
-          style={{ filter: "saturate(0.78) brightness(0.92)" }}
-        />
-      </div>
-
-      {/* Overlay gradient */}
-      <div
-        className="absolute inset-0"
-        style={{
-          background:
-            "linear-gradient(180deg, rgba(247,244,238,0.6) 0%, rgba(247,244,238,0.15) 28%, rgba(26,26,26,0.35) 65%, rgba(26,26,26,0.7) 100%)",
-        }}
-      />
-
-      {/* Grain */}
-      <div className="grain absolute inset-0" />
-
+    <div className="relative w-full bg-sky">
       {/* Top nav */}
-      <header className="absolute top-0 left-0 right-0 z-20 flex justify-between items-center px-4 md:px-9 py-[26px]">
-        <Wordmark size={20} />
-        <nav className="flex items-center gap-2">
-          <button className="btn btn-ghost text-paper-95 text-sm" onClick={onDaily}>
+      <header className="relative z-20 mx-auto flex max-w-[1240px] items-center justify-between px-4 pt-4 md:px-10 md:pt-6">
+        <Link href="/" aria-label="Guess the Price home" className="block">
+          <Logo width={132} priority className="md:hidden" />
+          <Logo width={188} priority className="hidden md:block" />
+        </Link>
+        <nav className="flex items-center gap-1 md:gap-2">
+          <button className="btn btn-ghost text-sm" onClick={onDaily}>
             Daily
           </button>
-          {/* Leaderboard + Saved would crowd the header at phone widths;
-              users can reach them from summary / user-menu instead. */}
-          <button className="hidden md:inline-flex btn btn-ghost text-paper-95 text-sm" onClick={onLeaderboard}>
+          <button className="hidden md:inline-flex btn btn-ghost text-sm" onClick={onLeaderboard}>
             Leaderboard
           </button>
-          <button className="hidden md:inline-flex btn btn-ghost text-paper-95 text-sm" onClick={onSaved}>
+          <button className="hidden md:inline-flex btn btn-ghost text-sm" onClick={onSaved}>
             Saved
           </button>
-          <UserMenu variant="dark" />
+          <UserMenu />
         </nav>
       </header>
 
-      {/* Main composition — sits above bottom strip. Stacks vertically on
-          phones (headline over CTAs), splits into 1.5/1 grid at md+. */}
-      <div className="absolute left-0 right-0 top-0 bottom-[96px] z-10 flex items-end px-5 md:px-14 pb-6 md:pb-9 text-paper">
-        <div className="w-full flex flex-col gap-6 md:grid md:gap-14 md:items-end md:grid-cols-[1.5fr_1fr]">
-          {/* Left: headline */}
-          <div>
-            <motion.h1
-              initial={{ opacity: 0, y: 16 }}
-              animate={{ opacity: 1, y: 0 }}
-              transition={{ duration: 0.5, ease: [0.32, 0.72, 0, 1] }}
-              className="display m-0 text-paper max-w-[12ch]"
-              style={{
-                // Bumped the minimum down from 64px so it fits on ~375px
-                // viewports without overflowing the 12ch max-width.
-                fontSize: "clamp(48px, 12vw, 132px)",
-                textShadow: "0 2px 30px rgba(0,0,0,0.25)",
-              }}
-            >
-              Guess the <span className="text-accent">price.</span>
-            </motion.h1>
-          </div>
-
-          {/* Right: subtitle + CTAs */}
-          <motion.div
-            initial={{ opacity: 0, y: 16 }}
-            animate={{ opacity: 1, y: 0 }}
-            transition={{ duration: 0.5, delay: 0.1, ease: [0.32, 0.72, 0, 1] }}
-            className="flex flex-col gap-5"
-          >
-            <p className="text-xl font-bold leading-[1.4] text-paper-95 m-0">
-              Real homes. Real prices. How close can you get?
-            </p>
-            <div className="flex flex-col gap-3">
-              <button
-                onClick={onPlay}
-                className="btn btn-primary text-md justify-between px-7 py-4"
-              >
-                <span>Play 5 rounds</span>
-                <span className="opacity-80">→</span>
-              </button>
-              <button
-                onClick={onDaily}
-                className="btn text-base px-5 py-3.5 text-paper-95 justify-between bg-[rgba(247,244,238,0.12)] border border-paper-20"
-                style={{ backdropFilter: "blur(12px)" }}
-              >
-                <span className="font-semibold">Daily</span>
-                <span className="text-paper-60 font-normal">· today's house</span>
-              </button>
-            </div>
-          </motion.div>
-        </div>
-      </div>
-
-      {/* Bottom strip — 3-col on phone (no dividers, tighter padding),
-          5-col with vertical dividers at md+ where there's horizontal room. */}
-      <div
-        className="absolute bottom-0 left-0 right-0 z-10 h-24 bg-ink-55 border-t border-[rgba(247,244,238,0.08)] grid grid-cols-3 md:grid-cols-[1fr_auto_1fr_auto_1fr] items-center px-4 md:px-10"
-        style={{
-          backdropFilter: "blur(20px) saturate(140%)",
-        }}
-      >
-        {/* Last 24h average accuracy across all players */}
-        <div className="flex flex-col gap-1">
-          <div className="eyebrow text-paper-40">
-            Last 24 hours, around the world
-          </div>
-          <div className="flex items-center gap-3">
-            {accuracyPct != null ? (
-              <span className="tnum font-semibold text-paper-95 text-xl">
-                {accuracyPct}%
-              </span>
-            ) : (
-              <span className="tnum font-semibold text-paper-60 text-xl">
-                —
-              </span>
-            )}
-            {spark ? (
-              <svg aria-hidden="true" width={SPARK_W} height={SPARK_H} viewBox={`0 0 ${SPARK_W} ${SPARK_H}`} fill="none">
-                <polyline
-                  points={spark.line}
-                  stroke="var(--paper-quiet)"
-                  strokeWidth="1.5"
-                  fill="none"
-                  strokeLinejoin="round"
-                  strokeLinecap="round"
-                />
-                <polyline
-                  points={spark.tail}
-                  stroke="var(--accent)"
-                  strokeWidth="2"
-                  fill="none"
-                  strokeLinejoin="round"
-                  strokeLinecap="round"
-                />
-              </svg>
-            ) : (
-              <span className="text-paper-60 text-sm italic">
-                {recentStats.recentCount === 0 ? "Be the first today" : `${recentStats.recentCount} ${recentStats.recentCount === 1 ? "guess" : "guesses"}`}
-              </span>
-            )}
-          </div>
-        </div>
-
-        {/* Divider */}
-        <div className="hidden md:block w-px h-10 bg-[rgba(247,244,238,0.12)] mx-8" />
-
-        {/* Top scorer */}
-        <button
-          onClick={onLeaderboard}
-          className="flex flex-col gap-1 cursor-pointer bg-transparent border-none p-0 text-left"
+      <section className="relative mx-auto grid max-w-[1240px] gap-6 px-4 pt-4 md:px-10 md:pt-6 lg:grid-cols-[0.9fr_1.1fr] lg:gap-14">
+        {/* Left: headline + doors */}
+        <motion.div
+          initial={{ opacity: 0, y: 12 }}
+          animate={{ opacity: 1, y: 0 }}
+          transition={{ duration: 0.3, ease: [0.2, 0.8, 0.2, 1] }}
+          className="flex flex-col lg:pt-10"
         >
-          <div className="eyebrow text-paper-40">Top scorer</div>
-          {topScorer ? (
-            <div className="text-paper-95 text-sm font-medium">
-              @{topScorer.username}
-              <span className="tnum ml-2 text-accent font-bold">{topScorer.score.toLocaleString()}</span>
-            </div>
-          ) : (
-            <div className="text-paper-60 text-sm italic">
-              Be the first →
-            </div>
-          )}
-        </button>
+          <h1 className="m-0 max-w-[14ch] text-[30px] font-extrabold leading-[34px] tracking-[-0.01em] text-ink lg:text-[56px] lg:leading-[60px]">
+            Think you know what houses cost?
+          </h1>
+          <p className="mb-0 mt-3 max-w-[36ch] text-[16px] font-medium leading-6 text-muted lg:mt-5 lg:text-[18px] lg:leading-7">
+            Real homes. Real prices. How close can you get?
+          </p>
+          <div className="mt-5 flex flex-col gap-4 sm:flex-row lg:mt-8">
+            <button onClick={onPlay} className="btn btn-primary sm:flex-1 lg:flex-none lg:px-8">
+              Play 5 houses
+            </button>
+            <TodayButton onClick={onDaily} streak={streak} className="sm:flex-1 lg:flex-none lg:px-8" />
+          </div>
 
-        {/* Divider */}
-        <div className="hidden md:block w-px h-10 bg-[rgba(247,244,238,0.12)] mx-8" />
+          {/* Board: today around the world (desktop shows it here; phones below the lawn) */}
+          <StatsBoard
+            className="mt-10 hidden lg:block"
+            accuracyPct={accuracyPct}
+            spark={spark}
+            recentCount={recentStats.recentCount}
+            topScorer={topScorer}
+            onLeaderboard={onLeaderboard}
+          />
+        </motion.div>
 
-        {/* Now showing */}
-        <div className="flex flex-col gap-1">
-          <div className="eyebrow text-paper-40">Now showing</div>
-          <div className="text-paper-95 text-sm font-medium">
-            {locationLabel}
+        {/* Right: the flyer and the sign on its post */}
+        <div className="relative flex flex-col">
+          <div className="flyer relative z-0">
+            <div className="relative w-full overflow-hidden" style={{ aspectRatio: "3 / 2", borderRadius: 5, background: "#C9D8E4" }}>
+              <Image
+                key={photoUrl}
+                src={photoUrl}
+                alt={`A house in ${locationLabel}`}
+                fill
+                priority
+                // Vercel's image CDN serves a per-width WebP from the edge.
+                sizes="(min-width: 1024px) 680px, 100vw"
+                quality={80}
+                className="object-cover object-center"
+              />
+            </div>
+            <div className="flex h-[36px] items-center justify-between px-[6px] pt-[6px]">
+              <span className="truncate text-[15px] font-extrabold text-ink">{locationLabel}</span>
+              <span className="flex-none text-xs font-semibold text-muted">{demo.house ? "Recent daily" : "Listed now"}</span>
+            </div>
+          </div>
+          <div className="relative z-10 mt-3 flex justify-center lg:justify-start lg:pl-6">
+            <HomeSign demo={demo} postHeight={36} large={desktop} className="w-full max-w-[380px] lg:max-w-[500px]" />
           </div>
         </div>
+      </section>
+
+      {/* Lawn band */}
+      <div className="relative z-0 -mt-4 h-[44px] w-full" style={{ background: "var(--lawn)" }} aria-hidden="true" />
+
+      <div className="mx-auto max-w-[1240px] px-4 pb-4 pt-6 md:px-10 lg:hidden">
+        <StatsBoard
+          accuracyPct={accuracyPct}
+          spark={spark}
+          recentCount={recentStats.recentCount}
+          topScorer={topScorer}
+          onLeaderboard={onLeaderboard}
+        />
       </div>
+    </div>
+  );
+}
+
+function StatsBoard({
+  accuracyPct,
+  spark,
+  recentCount,
+  topScorer,
+  onLeaderboard,
+  className = "",
+}: {
+  accuracyPct: number | null;
+  spark: { line: string; tail: string } | null;
+  recentCount: number;
+  topScorer: TopScorer | null;
+  onLeaderboard: () => void;
+  className?: string;
+}) {
+  return (
+    <div className={`card divide-y divide-rule ${className}`}>
+      <div className="flex items-center justify-between gap-4 px-4 py-3">
+        <div>
+          <div className="text-[15px] font-bold text-ink">Last 24 hours</div>
+          <div className="text-xs font-semibold text-muted">Average accuracy, all players</div>
+        </div>
+        <div className="flex items-center gap-3">
+          {spark && (
+            <svg aria-hidden="true" width={SPARK_W * 0.7} height={SPARK_H} viewBox={`0 0 ${SPARK_W} ${SPARK_H}`} fill="none">
+              <polyline points={spark.line} stroke="var(--hairline)" strokeWidth="2" fill="none" strokeLinejoin="round" strokeLinecap="round" />
+              <polyline points={spark.tail} stroke="var(--ink)" strokeWidth="2.5" fill="none" strokeLinejoin="round" strokeLinecap="round" />
+            </svg>
+          )}
+          <span className="num text-[26px] leading-7 text-ink">{accuracyPct != null ? `${accuracyPct}%` : "–"}</span>
+        </div>
+      </div>
+      <button onClick={onLeaderboard} className="flex w-full items-center justify-between gap-4 px-4 py-3 text-left hover:bg-sky/50">
+        <div>
+          <div className="text-[15px] font-bold text-ink">Top scorer</div>
+          <div className="text-xs font-semibold text-muted">{topScorer ? `@${topScorer.username}` : recentCount === 0 ? "Be the first today" : "See the leaderboard"}</div>
+        </div>
+        {topScorer && <span className="num text-[26px] leading-7 text-ink">{topScorer.score.toLocaleString()}</span>}
+      </button>
     </div>
   );
 }

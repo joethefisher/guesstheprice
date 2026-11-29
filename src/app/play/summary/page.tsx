@@ -13,6 +13,11 @@ import {
   type RoundResult,
 } from "@/lib/game";
 import { events } from "@/lib/analytics";
+import { ForSaleSign, HangingRider } from "@/components/brand/ForSaleSign";
+import { FlapBoard, boardPrice } from "@/components/brand/FlapBoard";
+import { HouseMark } from "@/components/brand/Logo";
+import { TIER_RIDER } from "@/components/GameChips";
+import { deltaLine } from "@/components/RevealRiders";
 
 function SummaryContent() {
   const router = useRouter();
@@ -60,7 +65,7 @@ function SummaryContent() {
 
   const shareText = useMemo(
     () =>
-      `Pricetag\n${emojiGrid}\n${avgAccuracy}% accurate · ${streak}-game streak\nguesstheprice.ai`,
+      `Guess the Price\n${emojiGrid}\n${avgAccuracy}% accurate · ${streak}-game streak\nguesstheprice.ai`,
     [emojiGrid, avgAccuracy, streak]
   );
 
@@ -92,13 +97,15 @@ function SummaryContent() {
 
   if (!history.length) return null;
 
+  const shareRound = bestRound ?? history[history.length - 1];
+
   return (
-    <div className="min-h-screen bg-paper pb-20">
+    <div className="min-h-screen bg-sky pb-16">
       {/* Header */}
-      <header className="flex items-center justify-between px-4 md:px-10 py-4 md:py-6 border-b border-rule">
-        <Wordmark size={20} />
-        <div className="flex items-center gap-4">
-          <span className="eyebrow">
+      <header className="mx-auto flex max-w-[1080px] items-center justify-between px-4 pt-4 md:px-10 md:pt-6">
+        <Wordmark size={22} />
+        <div className="flex items-center gap-3">
+          <span className="text-sm font-semibold text-muted">
             {new Date().toLocaleDateString("en-US", { month: "long", day: "numeric" })}
           </span>
           <button className="btn-icon" aria-label="Close" onClick={() => router.push("/")}>
@@ -107,163 +114,157 @@ function SummaryContent() {
         </div>
       </header>
 
-      <div className="max-w-wide mx-auto px-4 md:px-10 pt-6 md:pt-12">
-        {/* Hero stat row — stacks on phone, side-by-side at md+. */}
-        <div className="flex flex-col md:grid md:grid-cols-2 gap-6 md:gap-8 mb-8 md:mb-12 items-start">
-          <motion.div
-            initial={{ opacity: 0, y: 16 }}
-            animate={{ opacity: 1, y: 0 }}
-            transition={{ duration: 0.5 }}
-          >
-            <div className="eyebrow mb-3">{history.length} round{history.length !== 1 ? "s" : ""} scored</div>
-            <div className="font-display italic font-medium leading-[0.95]" style={{ fontSize: "clamp(44px,10vw,132px)" }}>
-              <span>You scored </span>
-              <span className="tnum text-accent">{totalScore}</span>
-            </div>
-          </motion.div>
+      <div className="mx-auto max-w-[1080px] px-4 pt-6 md:px-10 md:pt-10">
+        <div className="grid items-start gap-8 lg:grid-cols-[1fr_400px] lg:gap-12">
+          {/* Left: score + stats + rounds */}
+          <div className="min-w-0">
+            <motion.div initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.3 }}>
+              <div className="text-sm font-semibold text-muted">{history.length} house{history.length !== 1 ? "s" : ""} scored</div>
+              <h1 className="m-0 mt-1 flex flex-wrap items-baseline gap-x-3 text-[30px] font-extrabold leading-[34px] text-ink md:text-[44px] md:leading-[48px]">
+                You scored
+                <span className="num text-[64px] leading-[64px] md:text-[88px] md:leading-[88px]">{totalScore}</span>
+              </h1>
+            </motion.div>
 
-          <div className="flex flex-col gap-4">
-            {/* Stat cards */}
-            <div className="bg-cream rounded-5 px-6 py-5">
-              <div className="eyebrow mb-1">Average accuracy</div>
-              <div className="display tnum text-2xl text-ink">
-                {avgAccuracy}%
+            <div className="card mt-5 grid grid-cols-2 divide-x divide-rule">
+              <div className="px-4 py-3">
+                <div className="num text-[28px] leading-8 text-ink">{avgAccuracy}%</div>
+                <div className="text-xs font-semibold text-muted">Average accuracy</div>
               </div>
-            </div>
-            {bestRound && (
-              <div className="bg-cream rounded-5 px-6 py-5">
-                <div className="eyebrow mb-1">Best market</div>
-                <div className="font-semibold text-base">
-                  {bestRound.listing.city}, {bestRound.listing.state}
+              {bestRound && (
+                <div className="min-w-0 px-4 py-3">
+                  <div className="truncate text-[16px] font-extrabold leading-8 text-ink">{bestRound.listing.city}, {bestRound.listing.state}</div>
+                  <div className="text-xs font-semibold text-muted">Best market, <span className="num text-[14px]">{formatDelta(bestRound.errorDollars)}</span> off</div>
                 </div>
-                <div className="text-sm text-ink-mute">
-                  {formatDelta(bestRound.errorDollars)} off
+              )}
+            </div>
+
+            {/* Round cards */}
+            <div className="mt-6 grid grid-cols-2 gap-3 sm:grid-cols-3 md:grid-cols-5">
+              {history.map((r, i) => {
+                const isBest = r === bestRound;
+                const isWorst = r === worstRound;
+                const accuracy = Math.max(0, Math.round((1 - r.errorPct) * 100));
+                const photo = r.listing.photos[0]?.url;
+                const tone = TIER_RIDER[r.tier]?.tone ?? "miss";
+                return (
+                  <div key={i} className="flyer relative">
+                    {photo && (
+                      <div className="h-20 bg-cover bg-center" style={{ backgroundImage: `url(${photo})`, borderRadius: 5 }} />
+                    )}
+                    <div className="px-1 pb-0.5 pt-2">
+                      <div className="flex items-center justify-between">
+                        <span className="text-xs font-semibold text-muted">House {i + 1}</span>
+                        <span className={`h-3 w-3 rounded-[2px] ${tone === "sold" ? "bg-sign-sold" : tone === "hit" ? "bg-hit" : "bg-miss"}`} aria-label={TIER_RIDER[r.tier]?.label} />
+                      </div>
+                      <div className="num text-[22px] leading-6 text-ink">{accuracy}%</div>
+                      <div className="truncate text-xs font-medium text-muted">{r.listing.neighborhood ?? r.listing.city}</div>
+                      <div className="num mt-0.5 text-[13px] text-muted">
+                        {formatPrice(r.guess)} <span aria-hidden="true">→</span> <span className="text-ink">{formatPrice(r.actualPrice)}</span>
+                      </div>
+                    </div>
+                    {(isBest || isWorst) && (
+                      <div className={`absolute left-2 top-2 rounded-[3px] px-1.5 text-[11px] font-bold leading-[18px] text-white ${isBest ? "bg-hit" : "bg-miss"}`}>
+                        {isBest ? "Best" : "Worst"}
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+
+            {/* Worst guess */}
+            {worstRound && (
+              <div className="card mt-6 flex items-center gap-4 px-4 py-4">
+                {worstRound.listing.photos[0] && (
+                  <div className="h-[64px] w-[64px] flex-shrink-0 rounded-[5px] bg-cover bg-center" style={{ backgroundImage: `url(${worstRound.listing.photos[0].url})` }} />
+                )}
+                <div className="min-w-0">
+                  <div className="text-xs font-semibold text-muted">Worst guess</div>
+                  <div className="text-[16px] font-extrabold leading-6 text-ink">
+                    <span className="num text-[19px]">{formatPrice(worstRound.guess)}</span> for a <span className="num text-[19px]">{formatPrice(worstRound.actualPrice)}</span> home.
+                  </div>
+                  <div className="num text-[15px] text-miss">
+                    {formatDelta(worstRound.errorDollars)} · {Math.round(worstRound.errorPct * 100)}% off
+                  </div>
                 </div>
               </div>
             )}
+
+            <div className="mt-6 flex flex-col gap-3 sm:flex-row">
+              <button onClick={() => router.push("/play")} className="btn btn-primary sm:flex-1">
+                Play 5 more
+              </button>
+              <button onClick={() => router.push("/leaderboard")} className="btn btn-secondary sm:flex-1">
+                Leaderboard
+              </button>
+              <button onClick={() => router.push("/")} className="btn btn-ghost">
+                Back to home
+              </button>
+            </div>
+          </div>
+
+          {/* Right: the share card (4:5) */}
+          <div className="flex flex-col gap-3">
+            <ShareCard round={shareRound} history={history} />
+            <div className="card px-4 py-3">
+              <pre className="m-0 mb-2 font-words text-lg leading-[1.5] tracking-[0.05em] text-ink">
+                {chunkGraphemes(emojiGrid, 5).join("\n")}
+              </pre>
+              <div className="mb-3 text-sm font-semibold text-muted">
+                <span className="num text-[16px]">{avgAccuracy}%</span> accurate · <span className="num text-[16px]">{streak}</span>-game streak
+              </div>
+              <button onClick={handleCopy} className="btn btn-ink w-full gap-2">
+                <Icon.Share size={16} />
+                {copied ? "Copied" : "Copy result"}
+              </button>
+            </div>
           </div>
         </div>
+      </div>
+    </div>
+  );
+}
 
-        <hr className="hairline mb-8 md:mb-10" />
-
-        {/* Round cards grid — 5 forced desktop would crush each to ~50px
-            on phone. Use 2 at smallest, scale up with breakpoints. */}
-        <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-5 gap-2 md:gap-3 mb-8 md:mb-12">
+/**
+ * B3 share card, 4:5: sky with a lawn band, the flyer with the house, the
+ * sign with SOLD slapped across it and the real price in the flaps, one
+ * white rider ("You $412,000 · 11% under"), five round squares (yellow
+ * bullseye, green close, slate way off), footer logo + guesstheprice.ai.
+ */
+function ShareCard({ round, history }: { round: RoundResult; history: RoundResult[] }) {
+  const photo = round.listing.photos[0]?.url;
+  return (
+    <div className="relative overflow-hidden rounded-[10px] bg-sky shadow-noon" style={{ aspectRatio: "4 / 5", boxShadow: "inset 0 0 0 1px var(--rule), var(--shadow-noon)" }}>
+      <div className="absolute inset-x-0 bottom-0 h-[16%]" style={{ background: "var(--lawn)" }} aria-hidden="true" />
+      <div className="relative flex h-full flex-col items-center px-[6%] pt-[5%]">
+        <div className="flyer w-[78%]">
+          {photo && <div className="w-full bg-cover bg-center" style={{ aspectRatio: "16 / 10", backgroundImage: `url(${photo})`, borderRadius: 5 }} />}
+          <div className="truncate px-1 pt-1 text-[12px] font-extrabold text-ink">{round.listing.city}, {round.listing.state}</div>
+        </div>
+        <ForSaleSign
+          compact
+          sold="on"
+          className="mt-2 w-[82%]"
+          board={<FlapBoard text={boardPrice(round.actualPrice)} size="md" label={`Listed at ${formatPrice(round.actualPrice)}`} />}
+          riders={
+            <HangingRider>
+              <span className="whitespace-nowrap text-[12px] font-semibold text-muted">
+                You <span className="num text-[16px] text-ink">{formatPrice(round.guess)}</span> · <span className="num text-[16px]" style={{ color: (TIER_RIDER[round.tier]?.tone ?? "miss") === "miss" ? "var(--miss)" : "var(--hit)" }}>{deltaLine(round.errorPct, round.errorDollars)}</span>
+              </span>
+            </HangingRider>
+          }
+        />
+        <div className="mt-2 flex gap-1.5" aria-label="Round results">
           {history.map((r, i) => {
-            const isBest = r === bestRound;
-            const isWorst = r === worstRound;
-            const accuracy = Math.max(0, Math.round((1 - r.errorPct) * 100));
-            const photo = r.listing.photos[0]?.url;
-            return (
-              <div
-                key={i}
-                className="relative bg-paper border border-rule rounded-4 overflow-hidden shadow-card"
-              >
-                {/* Corner badge */}
-                {(isBest || isWorst) && (
-                  <div
-                    className={`caption absolute top-2 left-2 z-10 rounded-pill text-xs px-2 py-[3px] text-white ${
-                      isBest ? "bg-moss" : "bg-flag"
-                    }`}
-                  >
-                    {isBest ? "Best" : "Worst"}
-                  </div>
-                )}
-
-                {/* Photo */}
-                {photo && (
-                  <div
-                    className="h-20 bg-cover bg-center"
-                    style={{ backgroundImage: `url(${photo})` }}
-                  />
-                )}
-
-                <div className="px-3 py-2.5">
-                  <div className="eyebrow mb-1 text-xs">R{i + 1}</div>
-                  <div className="tnum font-bold text-sm text-accent">
-                    {accuracy}%
-                  </div>
-                  <div className="text-xs text-ink-mute mt-0.5 overflow-hidden text-ellipsis whitespace-nowrap">
-                    {r.listing.neighborhood ?? r.listing.city}
-                  </div>
-                  <div className="tnum text-xs text-ink-quiet mt-[3px]">
-                    {formatPrice(r.guess)} → <span className="text-ink">{formatPrice(r.actualPrice)}</span>
-                  </div>
-                </div>
-              </div>
-            );
+            const tone = TIER_RIDER[r.tier]?.tone ?? "miss";
+            return <span key={i} className={`h-4 w-4 rounded-[3px] ${tone === "sold" ? "bg-sign-sold" : tone === "hit" ? "bg-hit" : "bg-miss"}`} />;
           })}
         </div>
-
-        {/* Footer: share + next — stack on phone, side-by-side at md+. */}
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-4 md:gap-6">
-          {/* Share card */}
-          <div className="bg-paper border border-rule rounded-6 px-7 pt-7 pb-6 shadow-card">
-            <div className="eyebrow mb-4">Your results</div>
-            <pre className="font-mono text-lg leading-[1.5] m-0 mb-4 text-ink tracking-[0.05em]">
-              {chunkGraphemes(emojiGrid, 5).join("\n")}
-            </pre>
-            <div className="text-sm text-ink-mute mb-5 font-mono">
-              {avgAccuracy}% accurate · {streak}-game streak
-            </div>
-            <button
-              onClick={handleCopy}
-              className="btn btn-ink w-full justify-center gap-2 text-sm"
-            >
-              <Icon.Share size={16} />
-              {copied ? "Copied!" : "Copy to clipboard"}
-            </button>
-          </div>
-
-          {/* Next up */}
-          <div className="bg-ink rounded-6 p-7 flex flex-col gap-4 justify-center">
-            <div className="eyebrow text-paper-40">Keep going</div>
-            <div className="display text-2xl text-paper leading-[1.1]">
-              Play another 5?
-            </div>
-            <button
-              onClick={() => router.push("/play")}
-              className="btn btn-primary justify-between text-base"
-            >
-              <span>Play again</span>
-              <span>→</span>
-            </button>
-            <button
-              onClick={() => router.push("/leaderboard")}
-              className="btn justify-between text-sm text-paper-40 bg-[rgba(247,244,238,0.07)]"
-            >
-              <span>See leaderboard</span>
-              <span className="opacity-60">↗</span>
-            </button>
-            <button
-              onClick={() => router.push("/")}
-              className="btn text-sm text-paper-40 bg-transparent"
-            >
-              Back to home
-            </button>
-          </div>
+        <div className="absolute inset-x-0 bottom-[3%] flex items-center justify-center gap-2">
+          <HouseMark size={26} />
+          <span className="text-[13px] font-semibold text-ink">guesstheprice.ai</span>
         </div>
-
-        {/* Worst guess zinger */}
-        {worstRound && (
-          <div className="mt-6 md:mt-8 bg-cream rounded-6 px-5 md:px-7 py-5 md:py-6 flex gap-4 md:gap-5 items-center">
-            {worstRound.listing.photos[0] && (
-              <div
-                className="w-[72px] h-[72px] rounded-2 bg-cover bg-center flex-shrink-0"
-                style={{ backgroundImage: `url(${worstRound.listing.photos[0].url})` }}
-              />
-            )}
-            <div>
-              <div className="eyebrow mb-2">Worst guess</div>
-              <div className="display text-lg text-ink leading-[1.2]">
-                {formatPrice(worstRound.guess)} for a {formatPrice(worstRound.actualPrice)} home.
-              </div>
-              <div className="tnum text-sm text-flag mt-1">
-                {formatDelta(worstRound.errorDollars)} · {Math.round(worstRound.errorPct * 100)}% off
-              </div>
-            </div>
-          </div>
-        )}
       </div>
     </div>
   );

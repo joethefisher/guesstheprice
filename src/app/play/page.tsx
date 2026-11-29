@@ -24,7 +24,7 @@ const playGameSchema = {
   "@context": "https://schema.org",
   "@type": "Game",
   name: "Guess the Housing Price",
-  alternateName: "Pricetag",
+  alternateName: "Guess the Price",
   url: "https://guesstheprice.ai/play",
   description:
     "Real-estate price guessing game. Real homes, real prices, scored by accuracy.",

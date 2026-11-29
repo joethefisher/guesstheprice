@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 import { LandingScreen } from "./LandingScreen";
 import { prefetchBatch, prefetchDaily } from "@/lib/prefetch";
 import type { RecentStats } from "@/app/page";
+import type { RevealDemoHouse } from "@/lib/landing-data";
 
 interface HeroLocation {
   neighborhood: string | null;
@@ -22,11 +23,13 @@ export function LandingClient({
   heroLocation,
   topScorer,
   recentStats,
+  revealDemo,
 }: {
   heroPhotoUrl: string | null;
   heroLocation: HeroLocation | null;
   topScorer: TopScorer | null;
   recentStats: RecentStats;
+  revealDemo: RevealDemoHouse[];
 }) {
   const router = useRouter();
   useEffect(() => {
@@ -41,6 +44,7 @@ export function LandingClient({
       heroLocation={heroLocation}
       topScorer={topScorer}
       recentStats={recentStats}
+      revealDemo={revealDemo}
       onPlay={() => router.push("/play")}
       onDaily={() => router.push("/daily")}
       onLeaderboard={() => router.push("/leaderboard")}

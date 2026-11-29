@@ -1,61 +1,28 @@
 "use client";
 
-export function YearSoldPill({ year }: { year: number | null | undefined }) {
+/**
+ * "Last sold 2019" tag. A small white panel (radius 3, noon shadow) with the
+ * year in Archivo. Not red: red is reserved for the sign.
+ */
+export function YearSoldPill({ year, night = false }: { year: number | null | undefined; night?: boolean }) {
   if (year == null) return null;
   return (
     <span
       role="img"
       aria-label={`Last sold in ${year}`}
+      className="inline-flex flex-none items-center gap-2 whitespace-nowrap"
       style={{
-        display: "inline-flex",
-        alignItems: "center",
-        gap: 8,
-        padding: "6px 12px 6px 8px",
-        borderRadius: 999,
-        background: "var(--accent)",
-        color: "var(--paper)",
-        boxShadow: "0 6px 14px -6px rgba(255, 92, 57, 0.45)",
-        whiteSpace: "nowrap",
-        flexShrink: 0,
+        padding: "4px 10px",
+        borderRadius: "var(--r-rider)",
+        background: night ? "var(--night-surface)" : "var(--surface)",
+        color: night ? "var(--night-ink)" : "var(--ink)",
+        boxShadow: night ? "none" : "0 3px 0 var(--noon)",
       }}
     >
-      <svg
-        width="12"
-        height="12"
-        viewBox="0 0 24 24"
-        fill="none"
-        stroke="currentColor"
-        strokeWidth="2"
-        strokeLinecap="round"
-        strokeLinejoin="round"
-        aria-hidden="true"
-      >
-        <path d="M3 12 L12 3 L21 3 L21 12 L12 21 Z" />
-        <circle cx="16.5" cy="7.5" r="1" fill="currentColor" stroke="none" />
-      </svg>
-      <span
-        aria-hidden="true"
-        style={{
-          fontFamily: "var(--mono)",
-          letterSpacing: "0.12em",
-          opacity: 0.78,
-          fontSize: "var(--text-xs)",
-          fontWeight: 500,
-        }}
-      >
-        LAST SOLD
+      <span aria-hidden="true" className="text-xs font-semibold" style={{ color: night ? "var(--night-muted)" : "var(--muted)" }}>
+        Last sold
       </span>
-      <span
-        aria-hidden="true"
-        className="tnum"
-        style={{
-          fontFamily: "var(--display)",
-          fontStyle: "italic",
-          fontWeight: 600,
-          fontSize: "var(--text-md)",
-          lineHeight: 1,
-        }}
-      >
+      <span aria-hidden="true" className="num text-[18px] leading-5">
         {year}
       </span>
     </span>

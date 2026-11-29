@@ -4,7 +4,8 @@ import { useRef, useState, useCallback, useEffect } from "react";
 
 const SLIDER_MIN = 50_000;
 const SLIDER_MAX = 20_000_000;
-const TICKS = [100_000, 250_000, 500_000, 1_000_000, 2_000_000, 5_000_000, 10_000_000];
+// B3: ticks and Archivo labels at $100K, $250K, $500K, $1M and $5M (log scale).
+const TICKS = [100_000, 250_000, 500_000, 1_000_000, 5_000_000];
 
 function valueToPos(v: number) {
   const lmin = Math.log(SLIDER_MIN);
@@ -33,9 +34,12 @@ interface Props {
   value: number;
   onChange: (v: number) => void;
   locked?: boolean;
+  /** Night surface (the daily): cream rail and labels. */
+  night?: boolean;
 }
 
-export function PriceSlider({ value, onChange, locked = false }: Props) {
+export function PriceSlider({ value, onChange, locked = false, night = false }: Props) {
+  const rail = night ? "var(--night-ink)" : "var(--ink)";
   const trackRef = useRef<HTMLDivElement>(null);
   const [drag, setDrag] = useState(false);
 
@@ -77,134 +81,94 @@ export function PriceSlider({ value, onChange, locked = false }: Props) {
 
   return (
     <div
+      data-testid="price-slider"
       style={{
         position: "relative",
-        // Horizontal padding keeps the first/last tick labels and the
-        // thumb at either extreme from clipping on narrow viewports.
-        padding: "32px 20px 20px",
+        // Horizontal padding keeps the thumb at either extreme from clipping.
+        padding: "4px 16px 0",
         opacity: locked ? 0.55 : 1,
         pointerEvents: locked ? "none" : "auto",
       }}
     >
-      {/* Tick labels */}
-      <div style={{ position: "relative", height: 16 }}>
-        {TICKS.map((t) => (
-          <div
-            key={t}
-            className="tnum"
-            style={{
-              position: "absolute",
-              left: `${valueToPos(t) * 100}%`,
-              transform: "translateX(-50%)",
-              fontSize: "var(--text-xs)",
-              color: "var(--ink-quiet)",
-              fontWeight: 600,
-              letterSpacing: "0.06em",
-              textTransform: "uppercase",
-            }}
-          >
-            {fmtShort(t)}
-          </div>
-        ))}
-      </div>
-
-      {/* Track — wrapped in a 44px-tall touch area for easier finger
-          targeting without inflating the visual track itself. */}
+      {/* Track: a 48px-tall touch area around the 6px ink rail. */}
       <div
         onMouseDown={(e) => { setDrag(true); updateFromX(e.clientX); }}
         onTouchStart={(e) => { setDrag(true); updateFromX(e.touches[0].clientX); }}
         style={{
           position: "relative",
-          height: 44,
-          marginTop: 8,
+          height: 48,
           display: "flex",
           alignItems: "center",
           cursor: locked ? "default" : "pointer",
-          // Prevents the browser's default horizontal pan/pinch from
-          // competing with the drag gesture.
           touchAction: "none",
         }}
       >
-      <div
-        ref={trackRef}
-        style={{
-          position: "relative",
-          width: "100%",
-          height: 14,
-          background: "var(--cream)",
-          borderRadius: 999,
-          boxShadow: "inset 0 1px 2px rgba(0,0,0,0.08)",
-        }}
-      >
-        {/* Gradient hints */}
         <div
+          ref={trackRef}
+          data-track
           style={{
-            position: "absolute",
-            inset: 0,
-            borderRadius: 999,
-            pointerEvents: "none",
-            background:
-              "linear-gradient(90deg, rgba(168,197,218,0.4) 0%, transparent 8%, transparent 92%, rgba(255,92,57,0.35) 100%)",
-          }}
-        />
-
-        {/* Tick marks */}
-        {TICKS.map((t) => (
-          <div
-            key={t}
-            style={{
-              position: "absolute",
-              left: `${valueToPos(t) * 100}%`,
-              top: 4,
-              bottom: 4,
-              width: 1.5,
-              background: "rgba(26,26,26,0.18)",
-              transform: "translateX(-50%)",
-              borderRadius: 1,
-            }}
-          />
-        ))}
-
-        {/* Fill */}
-        <div
-          style={{
-            position: "absolute",
-            left: 0,
-            top: 0,
-            bottom: 0,
-            width: `${pct * 100}%`,
-            background: "var(--ink)",
-            borderRadius: 999,
-            transition: drag ? "none" : "width 120ms cubic-bezier(0.32,0.72,0,1)",
-          }}
-        />
-
-        {/* Thumb — 32px visual size with the 44px parent touch area
-            providing the full touch target per 2026 mobile guidelines. */}
-        <div
-          style={{
-            position: "absolute",
-            left: `${pct * 100}%`,
-            top: "50%",
-            transform: "translate(-50%, -50%)",
-            width: 32,
-            height: 32,
-            borderRadius: 999,
-            background: "var(--paper)",
-            boxShadow: "0 0 0 2px var(--ink), 0 4px 12px rgba(0,0,0,0.18)",
-            transition: drag ? "none" : "left 120ms cubic-bezier(0.32,0.72,0,1)",
+            position: "relative",
+            width: "100%",
+            height: 6,
+            background: rail,
+            borderRadius: 3,
           }}
         >
+          {/* Tick marks */}
+          {TICKS.map((t) => (
+            <div
+              key={t}
+              style={{
+                position: "absolute",
+                left: `${valueToPos(t) * 100}%`,
+                top: 8,
+                height: 6,
+                width: 2,
+                background: rail,
+                transform: "translateX(-50%)",
+              }}
+            />
+          ))}
+
+          {/* Thumb: 32px sign-red disc, cream ring, rail lower edge. */}
           <div
             style={{
               position: "absolute",
-              inset: 7,
+              left: `${pct * 100}%`,
+              top: "50%",
+              transform: "translate(-50%, -50%)",
+              width: 32,
+              height: 32,
               borderRadius: 999,
-              background: "var(--accent)",
+              background: "var(--sign-red)",
+              boxShadow: night
+                ? "inset 0 0 0 3px var(--sign-cream), inset 0 -5px 0 var(--sign-rail)"
+                : "inset 0 0 0 3px var(--sign-cream), inset 0 -5px 0 var(--sign-rail), 0 3px 0 var(--noon)",
+              transition: drag ? "none" : "left 120ms cubic-bezier(0.2,0,0,1)",
             }}
           />
         </div>
       </div>
+
+      {/* Tick labels */}
+      <div style={{ position: "relative", height: 18, marginTop: 2 }} aria-hidden="true">
+        {TICKS.map((t) => (
+          <div
+            key={t}
+            className="num"
+            style={{
+              position: "absolute",
+              left: `${valueToPos(t) * 100}%`,
+              transform: "translateX(-50%)",
+              fontSize: 14,
+              lineHeight: "18px",
+              color: night ? "var(--night-muted)" : "var(--muted)",
+              whiteSpace: "nowrap",
+            }}
+          >
+            {fmtShort(t)}
+          </div>
+        ))}
       </div>
     </div>
   );

@@ -1,5 +1,8 @@
 import { unstable_cache } from "next/cache";
 import { prisma } from "@/lib/db";
+import { countEligibleListings, fetchDailyListing } from "@/lib/listing-fetch";
+import { hashDateString, getTodayET } from "@/lib/daily/service";
+import { answerPrice } from "@/lib/answer-price";
 
 export interface HeroCandidate {
   photoUrl: string;
@@ -95,4 +98,53 @@ export const getTopScorer = unstable_cache(
   },
   ["landing:top-scorer:v1"],
   { revalidate: 300, tags: ["landing:top-scorer"] }
+);
+
+export interface RevealDemoHouse {
+  photoUrl: string;
+  neighborhood: string | null;
+  city: string;
+  state: string;
+  /** The answer price (asking price at ingest), revealed by the home demo. */
+  price: number;
+}
+
+/**
+ * Recent daily houses (yesterday, the day before, and the day before that)
+ * for the home page's demo reveal: the sign reads FOR SALE, then SOLD slaps
+ * on and the real price flips in. Uses the same deterministic pick as
+ * /api/daily (hash(date) % eligible count), so it never shows today's house.
+ * Cached for an hour; read-only.
+ */
+export const getRevealDemo = unstable_cache(
+  async (): Promise<RevealDemoHouse[]> => {
+    try {
+      const count = await countEligibleListings();
+      if (!count) return [];
+      const today = new Date(getTodayET() + "T00:00:00Z");
+      const out: RevealDemoHouse[] = [];
+      for (let back = 1; back <= 3; back++) {
+        const d = new Date(today);
+        d.setUTCDate(d.getUTCDate() - back);
+        const dateET = d.toISOString().slice(0, 10);
+        const listing = await fetchDailyListing(hashDateString(dateET) % count);
+        if (!listing || !listing.photos[0]?.url) continue;
+        const row = await prisma.listing.findUnique({ where: { id: listing.id }, select: { listPrice: true } });
+        const price = row ? answerPrice(row) : null;
+        if (price == null) continue;
+        out.push({
+          photoUrl: listing.photos[0].url.replace(/^http:\/\//, "https://"),
+          neighborhood: listing.neighborhood,
+          city: listing.city,
+          state: listing.state,
+          price,
+        });
+      }
+      return out;
+    } catch {
+      return [];
+    }
+  },
+  ["landing:reveal-demo:v1"],
+  { revalidate: 3600, tags: ["landing:reveal-demo"] }
 );

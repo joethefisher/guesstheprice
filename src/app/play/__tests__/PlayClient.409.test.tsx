@@ -45,7 +45,7 @@ describe("PlayClient — /api/score 409", () => {
     await waitFor(() => expect(calls).toContain("/api/listings?exclude=l1"));
     expect(await screen.findByRole("status")).toHaveTextContent(PLAY_UNPLAYABLE_MESSAGE);
     // Same round: the swapped-in home is still round 1.
-    expect(screen.getByText("01", { selector: "span" }).parentElement).toHaveTextContent(/ROUND\s*01/);
+    expect(screen.getByText("Round").parentElement).toHaveTextContent(/Round\s*1\s*\/\s*5/);
     expect(calls.filter((u) => u === "/api/score")).toHaveLength(1);
     expect(screen.queryByText(/please try again/i)).not.toBeInTheDocument();
   });
