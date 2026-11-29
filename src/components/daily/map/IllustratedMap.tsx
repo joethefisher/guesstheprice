@@ -256,9 +256,9 @@ export function IllustratedMap({
             cx={centerX}
             cy={centerY}
             r={isCompact ? 80 : 110}
-            fill="#FF5C39"
+            fill="#16181D"
             fillOpacity={0.18}
-            stroke="#FF5C39"
+            stroke="#16181D"
             strokeOpacity={0.7}
             strokeWidth={2}
           />
@@ -266,7 +266,7 @@ export function IllustratedMap({
             cx={centerX}
             cy={centerY}
             r={4}
-            fill="#FF5C39"
+            fill="#16181D"
             opacity={0.9}
           />
         </g>
@@ -279,7 +279,7 @@ export function IllustratedMap({
           {/* Pin body */}
           <path
             d="M0 -36 C 14 -36 22 -28 22 -16 C 22 -4 0 8 0 8 C 0 8 -22 -4 -22 -16 C -22 -28 -14 -36 0 -36 Z"
-            fill="#FF5C39"
+            fill="#16181D"
             stroke="#ffffff"
             strokeWidth={2.5}
           />

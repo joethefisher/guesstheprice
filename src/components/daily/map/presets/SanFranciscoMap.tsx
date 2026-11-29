@@ -73,14 +73,14 @@ export function SanFranciscoMap({ listingId, revealed, mode }: PresetProps) {
       {/* Centroid halo or pin */}
       {!revealed && (
         <>
-          <circle cx={centerX} cy={centerY} r={isCompact ? 80 : 110} fill="#FF5C39" fillOpacity={0.18} stroke="#FF5C39" strokeOpacity={0.7} strokeWidth={2} />
-          <circle cx={centerX} cy={centerY} r={4} fill="#FF5C39" opacity={0.9} />
+          <circle cx={centerX} cy={centerY} r={isCompact ? 80 : 110} fill="#16181D" fillOpacity={0.18} stroke="#16181D" strokeOpacity={0.7} strokeWidth={2} />
+          <circle cx={centerX} cy={centerY} r={4} fill="#16181D" opacity={0.9} />
         </>
       )}
       {revealed && (
         <g transform={`translate(${centerX}, ${centerY})`}>
           <ellipse cx={0} cy={6} rx={14} ry={4} fill="#1a1a1a" opacity={0.18} />
-          <path d="M0 -36 C 14 -36 22 -28 22 -16 C 22 -4 0 8 0 8 C 0 8 -22 -4 -22 -16 C -22 -28 -14 -36 0 -36 Z" fill="#FF5C39" stroke="#fff" strokeWidth={2.5} />
+          <path d="M0 -36 C 14 -36 22 -28 22 -16 C 22 -4 0 8 0 8 C 0 8 -22 -4 -22 -16 C -22 -28 -14 -36 0 -36 Z" fill="#16181D" stroke="#fff" strokeWidth={2.5} />
           <circle cx={0} cy={-18} r={6} fill="#fff" />
         </g>
       )}

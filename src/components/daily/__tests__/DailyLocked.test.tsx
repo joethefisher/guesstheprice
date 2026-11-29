@@ -23,6 +23,11 @@ vi.mock("framer-motion", async () => {
       get: (_t, prop: string) => passthrough(prop),
     }),
     AnimatePresence: ({ children }: { children: React.ReactNode }) => children,
+    // Hooks used by the B3 sign; reduced motion renders the final state.
+    useReducedMotion: () => true,
+    useAnimationControls: () => ({ start: () => Promise.resolve(), stop: () => {} }),
+    useMotionValue: (v: number) => ({ get: () => v, set: () => {}, on: () => () => {} }),
+    animate: () => ({ stop: () => {} }),
   };
 });
 

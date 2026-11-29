@@ -5,8 +5,6 @@ import { motion } from "framer-motion";
 import { Wordmark } from "@/components/Wordmark";
 import {
   StageBackground,
-  SpotlightCones,
-  GrainOverlay,
   DailyBadge,
   NextDailyCountdown,
   DarkIconButton,
@@ -27,13 +25,14 @@ const fadeUp = (i: number) => ({
   transition: { duration: 0.45, delay: i * 0.1, ease: [0.22, 1, 0.36, 1] as [number, number, number, number] },
 });
 
+// Night palette: hit greens for close days, slate for misses. No red.
 function cellColor(v: number | null): string {
-  if (v == null) return "rgba(247,244,238,0.06)";
-  if (v >= 90) return "var(--emerald)";
-  if (v >= 80) return "#4A6741";   // --moss
-  if (v >= 70) return "var(--accent)";
-  if (v >= 60) return "var(--gold)";
-  return "rgba(247,244,238,0.15)";
+  if (v == null) return "var(--night-surface)";
+  if (v >= 90) return "#1F8A4C";
+  if (v >= 80) return "#1F6B40";
+  if (v >= 70) return "#3A4A44";
+  if (v >= 60) return "#4A525E";
+  return "#3A404B";
 }
 
 export function DailyStats({ storage, dailyNumber, onExit }: Props) {
@@ -61,17 +60,13 @@ export function DailyStats({ storage, dailyNumber, onExit }: Props) {
     : 0;
 
   return (
-    <div className="relative w-full h-full overflow-hidden text-paper">
+    <div className="relative w-full h-full overflow-hidden text-night-ink">
       <StageBackground soft />
-      <SpotlightCones />
-      <GrainOverlay opacity={0.3} />
 
       {/* Header */}
       <header className="absolute top-0 left-0 right-0 z-10 flex justify-between items-center px-4 md:px-9 py-5 md:py-[26px]">
         <div className="flex items-center gap-2 md:gap-3.5">
-          <div style={{ filter: "invert(1) hue-rotate(180deg)" }}>
-            <Wordmark size={18} />
-          </div>
+          <Wordmark variant="mark" />
           <div className="hidden sm:block w-px h-[18px] bg-paper-20" />
           <DailyBadge dailyNumber={dailyNumber} subtle />
         </div>
@@ -95,35 +90,35 @@ export function DailyStats({ storage, dailyNumber, onExit }: Props) {
             className="grid grid-cols-2 gap-6 pb-6 border-b border-[rgba(247,244,238,0.1)] mb-6"
           >
             <div>
-              <div className="display tnum text-display-xl leading-none text-accent tracking-[-0.03em]">
+              <div className="display tnum text-display-xl leading-none text-night-ink tracking-[-0.03em]">
                 {storage.currentStreak}
               </div>
               <div className="eyebrow mt-1.5 text-paper-60">
-                CURRENT STREAK 🔥
+                Current streak
               </div>
             </div>
             <div>
-              <div className="display tnum text-display-xl leading-none text-spot tracking-[-0.03em]">
+              <div className="display tnum text-display-xl leading-none text-night-ink tracking-[-0.03em]">
                 {storage.bestStreak}
               </div>
               <div className="eyebrow mt-1.5 text-paper-60">
-                BEST STREAK
+                Best streak
               </div>
             </div>
             <div>
-              <div className="display tnum text-display-l leading-none text-paper tracking-[-0.025em]">
+              <div className="display tnum text-display-l leading-none text-night-ink tracking-[-0.025em]">
                 {storage.played}
               </div>
               <div className="eyebrow mt-1.5 text-paper-60">
-                PLAYED
+                Played
               </div>
             </div>
             <div>
-              <div className="display tnum text-display-l leading-none text-paper tracking-[-0.025em]">
+              <div className="display tnum text-display-l leading-none text-night-ink tracking-[-0.025em]">
                 {avgAccuracy}<span className="text-2xl text-paper-40">%</span>
               </div>
               <div className="eyebrow mt-1.5 text-paper-60">
-                AVG ACCURACY
+                Avg accuracy
               </div>
             </div>
           </motion.div>
@@ -144,14 +139,14 @@ export function DailyStats({ storage, dailyNumber, onExit }: Props) {
                     <div className="relative h-full rounded-[3px] bg-paper-08">
                       <div className="dist-bar" style={{
                         width: w,
-                        background: isLast ? "var(--accent)" : "rgba(247,244,238,0.5)",
-                        color: isLast ? "var(--paper)" : "var(--ink)",
+                        background: isLast ? "var(--night-ink)" : "rgba(247,244,238,0.5)",
+                        color: isLast ? "var(--night-ink)" : "var(--ink)",
                         boxShadow: isLast ? "0 2px 12px -4px var(--accent)" : "none",
                       }}>
                         {count > 0 ? count : ""}
                       </div>
                     </div>
-                    <span className={`text-right text-xs ${isLast ? "text-accent" : "text-paper-40"}`}>
+                    <span className={`text-right text-xs ${isLast ? "text-night-ink" : "text-paper-40"}`}>
                       {isLast ? "← you" : ""}
                     </span>
                   </div>
@@ -162,12 +157,12 @@ export function DailyStats({ storage, dailyNumber, onExit }: Props) {
 
           {/* Countdown card */}
           <motion.div {...fadeUp(3)} className="mt-auto pt-6">
-            <div className="p-[18px] rounded-3 bg-paper-08 flex items-center justify-between" style={{ boxShadow: "inset 0 0 0 1px rgba(247,244,238,0.1)" }}>
+            <div className="p-[18px] rounded-3 bg-paper-08 flex items-center justify-between" >
               <div>
                 <div className="eyebrow mb-1 text-paper-60">
-                  NEXT DAILY
+                  Next daily
                 </div>
-                <NextDailyCountdown size={26} color="var(--spot)" />
+                <NextDailyCountdown flap flapSize="sm" />
               </div>
               <div className="hidden sm:block text-xs text-paper-60 text-right max-w-[160px]">
                 Resets at midnight Eastern.<br />Miss it and your streak goes to zero.
@@ -184,7 +179,7 @@ export function DailyStats({ storage, dailyNumber, onExit }: Props) {
                 <div className="eyebrow mb-1 text-paper-60">
                   Five-week heatmap
                 </div>
-                <div className="display text-xl italic text-paper">
+                <div className="display text-xl text-night-ink">
                   Last 35 days
                 </div>
               </div>
@@ -195,7 +190,7 @@ export function DailyStats({ storage, dailyNumber, onExit }: Props) {
           <motion.div {...fadeUp(2)}>
             <div className="grid grid-cols-7 gap-[6px] mb-2">
               {["S", "M", "T", "W", "T", "F", "S"].map((d, i) => (
-                <div key={i} className="text-center text-xs text-paper-40 font-mono font-bold tracking-[0.1em]">
+                <div key={i} className="text-center text-xs text-paper-40 num font-bold tracking-[0.1em]">
                   {d}
                 </div>
               ))}
@@ -214,7 +209,7 @@ export function DailyStats({ storage, dailyNumber, onExit }: Props) {
                     className="heatcell"
                     style={{
                       background: cellColor(v),
-                      boxShadow: isToday ? "0 0 0 2px var(--spot)" : "none",
+                      boxShadow: isToday ? "0 0 0 2px var(--bulb-lit)" : "none",
                       color: v == null ? "rgba(247,244,238,0.3)" : "rgba(247,244,238,0.9)",
                     }}
                     title={v != null ? `${v}%` : "Missed"}
@@ -240,7 +235,7 @@ export function DailyStats({ storage, dailyNumber, onExit }: Props) {
               </div>
               <span>Better →</span>
               <span className="ml-auto flex items-center gap-1.5">
-                <div className="w-2.5 h-2.5 rounded-[2px] bg-transparent" style={{ boxShadow: "0 0 0 2px var(--spot)" }} />
+                <div className="w-2.5 h-2.5 rounded-[2px] bg-transparent" style={{ boxShadow: "0 0 0 2px var(--bulb-lit)" }} />
                 Today
               </span>
             </div>
@@ -248,24 +243,14 @@ export function DailyStats({ storage, dailyNumber, onExit }: Props) {
 
           {/* Accuracy trend chart */}
           <motion.div className="mb-3.5" {...fadeUp(3)}>
-            <div className="p-[18px] rounded-3 bg-paper-08" style={{ boxShadow: "inset 0 0 0 1px rgba(247,244,238,0.1)" }}>
+            <div className="p-[18px] rounded-3 bg-paper-08" >
               <div className="flex justify-between mb-2.5">
                 <div className="eyebrow text-paper-60">Accuracy trend</div>
               </div>
               <svg aria-hidden="true" viewBox="0 0 400 80" width="100%" height="60">
-                <defs>
-                  <linearGradient id="trendGrad" x1="0" y1="0" x2="0" y2="1">
-                    <stop offset="0%" stopColor="var(--spot)" stopOpacity="0.35" />
-                    <stop offset="100%" stopColor="var(--spot)" stopOpacity="0" />
-                  </linearGradient>
-                </defs>
-                <path
-                  d={`${trendPoints} L400,80 L0,80 Z`}
-                  fill="url(#trendGrad)"
-                />
                 <path
                   d={trendPoints}
-                  stroke="var(--spot)"
+                  stroke="var(--night-ink)"
                   strokeWidth="2"
                   fill="none"
                   strokeLinecap="round"
@@ -278,12 +263,12 @@ export function DailyStats({ storage, dailyNumber, onExit }: Props) {
           {/* Best / hardest day */}
           <motion.div {...fadeUp(4)}>
             <div className="grid grid-cols-2 gap-3">
-              <div className="p-3.5 rounded-2 bg-paper-08" style={{ boxShadow: "inset 0 0 0 1px rgba(247,244,238,0.1)" }}>
+              <div className="p-3.5 rounded-2 bg-paper-08" >
                 <div className="eyebrow text-xs text-paper-60">
-                  HARDEST DAY
+                  Hardest day
                 </div>
-                <div className="font-display italic text-md text-paper mt-1">
-                  {hardestDay ? `Day ${hardestDay.i + 1}` : "—"}
+                <div className="font-extrabold text-md text-night-ink mt-1">
+                  {hardestDay ? `Day ${hardestDay.i + 1}` : "None yet"}
                 </div>
                 {hardestDay && (
                   <div className="text-xs text-paper-60 tnum">
@@ -291,12 +276,12 @@ export function DailyStats({ storage, dailyNumber, onExit }: Props) {
                   </div>
                 )}
               </div>
-              <div className="p-3.5 rounded-2 bg-paper-08" style={{ boxShadow: "inset 0 0 0 1px rgba(247,244,238,0.1)" }}>
+              <div className="p-3.5 rounded-2 bg-paper-08" >
                 <div className="eyebrow text-xs text-paper-60">
-                  BEST DAY
+                  Best day
                 </div>
-                <div className="font-display italic text-md text-paper mt-1">
-                  {bestDay ? `Day ${bestDay.i + 1}` : "—"}
+                <div className="font-extrabold text-md text-night-ink mt-1">
+                  {bestDay ? `Day ${bestDay.i + 1}` : "None yet"}
                 </div>
                 {bestDay && (
                   <div className="text-xs text-paper-60 tnum">

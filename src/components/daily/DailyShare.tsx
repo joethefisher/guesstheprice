@@ -2,7 +2,7 @@
 
 import { useState, useCallback } from "react";
 import { motion } from "framer-motion";
-import { buildShareText, buildShareUrl, bucketEmoji, accuracyToBucket } from "@/lib/daily/service";
+import { buildShareText, buildShareUrl } from "@/lib/daily/service";
 import type { DailyResult, DailyStorage, SharePayload } from "@/lib/daily/service";
 import type { ListingPublic } from "@/lib/game";
 
@@ -20,12 +20,11 @@ function formatPrice(n: number): string {
   return `$${n}`;
 }
 
+// Share squares: yellow bullseye-ish, green close, slate way off.
 function accuracyColor(v: number): string {
-  if (v >= 90) return "var(--emerald)";
-  if (v >= 80) return "#4A6741";
-  if (v >= 70) return "var(--accent)";
-  if (v >= 60) return "var(--gold)";
-  return "rgba(247,244,238,0.15)";
+  if (v >= 98) return "var(--sold)";
+  if (v >= 85) return "var(--night-hit)";
+  return "var(--night-miss)";
 }
 
 export function DailyShare({ result, storage, dailyNumber, listing, onClose }: Props) {
@@ -91,8 +90,7 @@ export function DailyShare({ result, storage, dailyNumber, listing, onClose }: P
       onClick={onClose}
       className="absolute inset-0 z-40 grid place-items-center"
       style={{
-        background: "rgba(10,8,6,0.75)",
-        backdropFilter: "blur(16px)",
+        background: "rgba(20,23,28,0.85)",
       }}
     >
       <motion.div
@@ -101,11 +99,8 @@ export function DailyShare({ result, storage, dailyNumber, listing, onClose }: P
         exit={{ scale: 0.94, opacity: 0, y: 12 }}
         transition={{ duration: 0.28, ease: [0.22, 1, 0.36, 1] }}
         onClick={(e) => e.stopPropagation()}
-        className="w-[calc(100vw-24px)] max-w-[480px] rounded-7 overflow-hidden"
-        style={{
-          background: "rgba(28,26,22,0.98)",
-          boxShadow: "0 40px 100px -20px rgba(0,0,0,0.8), inset 0 0 0 1px rgba(247,244,238,0.12)",
-        }}
+        className="w-[calc(100vw-24px)] max-w-[480px] rounded-[10px] overflow-hidden"
+        style={{ background: "var(--night-surface)" }}
       >
         {/* Photo strip */}
         {photoUrl && (
@@ -113,17 +108,13 @@ export function DailyShare({ result, storage, dailyNumber, listing, onClose }: P
             className="h-40 relative bg-cover bg-center"
             style={{ backgroundImage: `url(${photoUrl})` }}
           >
-            <div
-              className="absolute inset-0"
-              style={{ background: "linear-gradient(180deg, rgba(0,0,0,0.1) 0%, rgba(28,26,22,0.95) 100%)" }}
-            />
-            {/* Accuracy badge */}
-            <div className="absolute bottom-[18px] left-5 flex items-end gap-2">
+
+            {/* Accuracy badge: a rider on the photo's lower edge strip */}
+            <div className="absolute bottom-0 left-0 flex items-end gap-1 rounded-tr-[6px] px-3 pt-1" style={{ background: "var(--night-surface)" }}>
               <div
                 className="display tnum text-display-l leading-none tracking-[-0.03em]"
                 style={{
-                  color: result.accuracy >= 90 ? "var(--spot)" : "var(--paper)",
-                  textShadow: result.accuracy >= 90 ? "0 0 40px rgba(255,214,107,0.5)" : "none",
+                  color: "var(--night-ink)",
                 }}
               >
                 {result.accuracy}
@@ -132,14 +123,13 @@ export function DailyShare({ result, storage, dailyNumber, listing, onClose }: P
             </div>
             {/* Daily number */}
             <div
-              className="absolute top-4 right-[18px] px-3 py-[5px] rounded-pill text-xs font-bold tracking-[0.1em] text-spot"
+              className="absolute top-4 right-[18px] px-3 py-[5px] rounded-[3px] text-xs font-bold tracking-[0.1em] text-night-ink"
               style={{
-                background: "rgba(15,17,13,0.7)",
-                backdropFilter: "blur(8px)",
-                boxShadow: "inset 0 0 0 1px rgba(247,244,238,0.15)",
+                background: "var(--night-surface)",
+                
               }}
             >
-              DAILY #{dailyNumber}
+              Daily {dailyNumber}
             </div>
           </div>
         )}
@@ -147,7 +137,7 @@ export function DailyShare({ result, storage, dailyNumber, listing, onClose }: P
         <div className="px-6 pt-5 pb-6">
           {/* Address */}
           <div className="mb-4">
-            <div className="display text-md italic text-paper">
+            <div className="display text-md text-night-ink">
               {result.streetAddress}
             </div>
             <div className="text-sm text-paper-60 mt-0.5">
@@ -158,18 +148,18 @@ export function DailyShare({ result, storage, dailyNumber, listing, onClose }: P
           {/* Guess vs actual */}
           <div className="grid grid-cols-2 gap-2 mb-4">
             {[
-              { l: "YOUR GUESS", v: formatPrice(result.guess) },
-              { l: "ACTUAL PRICE", v: formatPrice(result.actual), accent: true },
+              { l: "Your guess", v: formatPrice(result.guess) },
+              { l: "List price", v: formatPrice(result.actual), accent: true },
             ].map((s, i) => (
               <div
                 key={i}
                 className="px-3 py-2.5 rounded-[10px] bg-paper-08"
-                style={{ boxShadow: "inset 0 0 0 1px rgba(247,244,238,0.1)" }}
+                
               >
                 <div className="eyebrow text-xs text-paper-40 mb-1">
                   {s.l}
                 </div>
-                <div className={`display tnum text-lg italic ${s.accent ? "text-spot" : "text-paper"}`}>
+                <div className={`display tnum text-lg ${s.accent ? "text-night-ink" : "text-night-ink"}`}>
                   {s.v}
                 </div>
               </div>
@@ -179,10 +169,10 @@ export function DailyShare({ result, storage, dailyNumber, listing, onClose }: P
           {/* 7-day emoji grid */}
           <div
             className="mb-4 py-3 px-3.5 rounded-2 bg-paper-08"
-            style={{ boxShadow: "inset 0 0 0 1px rgba(247,244,238,0.1)" }}
+            
           >
             <div className="eyebrow text-xs text-paper-40 mb-2.5">
-              LAST 7 DAYS
+              Last 7 days
             </div>
             <div className="flex gap-1 items-center">
               {recent.map((v, i) => {
@@ -194,26 +184,26 @@ export function DailyShare({ result, storage, dailyNumber, listing, onClose }: P
                     className="flex-1 h-7 rounded-[5px] grid place-items-center text-sm transition-all duration-200"
                     style={{
                       background: bg,
-                      boxShadow: isToday ? "0 0 0 2px var(--spot)" : "none",
+                      boxShadow: isToday ? "0 0 0 2px var(--bulb-lit)" : "none",
                     }}
                     title={v != null ? `${v}%` : "Missed"}
                   >
-                    {v == null ? "·" : bucketEmoji(accuracyToBucket(v))}
+                    {v == null ? "·" : ""}
                   </div>
                 );
               })}
             </div>
             {storage.currentStreak > 0 && (
               <div className="mt-2 text-xs text-paper-40 text-right">
-                🔥 {storage.currentStreak} day streak
+                {storage.currentStreak} day streak
               </div>
             )}
           </div>
 
           {/* Share text preview */}
           <div
-            className="mb-4 py-2.5 px-3 rounded-[10px] bg-[rgba(247,244,238,0.04)] font-mono text-sm leading-[1.7] text-paper-60 whitespace-pre-wrap"
-            style={{ boxShadow: "inset 0 0 0 1px rgba(247,244,238,0.08)" }}
+            className="mb-4 py-2.5 px-3 rounded-[10px] bg-[rgba(247,244,238,0.04)] num text-sm leading-[1.7] text-paper-60 whitespace-pre-wrap"
+            
           >
             {shareText}
           </div>
@@ -223,7 +213,7 @@ export function DailyShare({ result, storage, dailyNumber, listing, onClose }: P
             <button
               className="btn btn-primary flex-1 p-[13px] text-sm rounded-2 transition-colors duration-200"
               onClick={handleCopy}
-              style={{ background: copied ? "var(--emerald)" : undefined }}
+              style={{ background: copied ? "var(--night-hit)" : "var(--night-ink)", color: "var(--night)" }}
             >
               {copied ? "Copied ✓" : "Copy result"}
             </button>
@@ -231,19 +221,20 @@ export function DailyShare({ result, storage, dailyNumber, listing, onClose }: P
               onClick={handleCopyLink}
               className="flex-1 p-[13px] text-sm rounded-2 border-none cursor-pointer font-semibold transition-colors duration-200"
               style={{
-                background: copiedLink ? "rgba(100,180,100,0.25)" : "rgba(247,244,238,0.1)",
-                color: copiedLink ? "#7dc97d" : "rgba(247,244,238,0.8)",
-                boxShadow: "inset 0 0 0 1px rgba(247,244,238,0.15)",
+                background: "var(--night)",
+                color: copiedLink ? "var(--night-hit)" : "var(--night-ink)",
+                
               }}
             >
               {copiedLink ? "Link copied ✓" : "Copy link"}
             </button>
             <button
               onClick={onClose}
-              className="py-[13px] px-4 text-sm rounded-2 bg-paper-08 text-paper-40 border-none cursor-pointer"
-              style={{ boxShadow: "inset 0 0 0 1px rgba(247,244,238,0.1)" }}
+              className="grid w-12 place-items-center rounded-2 border-none cursor-pointer"
+              style={{ background: "var(--night)", color: "var(--night-ink)" }}
+              aria-label="Close"
             >
-              ✕
+              <svg aria-hidden="true" width={14} height={14} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round"><path d="M5 5l14 14M19 5L5 19" /></svg>
             </button>
           </div>
         </div>

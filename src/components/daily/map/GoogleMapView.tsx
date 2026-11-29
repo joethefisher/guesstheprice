@@ -89,12 +89,12 @@ function StaticMapImage({
 
   if (revealed && exact) {
     // Post-reveal: drop the orange pin.
-    params.append("markers", `color:0xFF5C39|${exact.lat},${exact.lng}`);
+    params.append("markers", `color:0x16181D|${exact.lat},${exact.lng}`);
   } else {
     // Pre-submit: a translucent area circle approximated via a polygon
     // (the Static API has no native "circle" primitive).
     const circle = encodeCircle(centroid, preSubmitAreaRadiusM(centroid.lat), 24);
-    params.append("path", `fillcolor:0xFF5C3933|color:0xFF5C39|weight:2|${circle}`);
+    params.append("path", `fillcolor:0x16181D33|color:0x16181D|weight:2|${circle}`);
   }
 
   // If the Static Maps request 403s (e.g. billing lapse, key restricted
@@ -197,9 +197,9 @@ function InteractiveMap({
             center={centroid}
             radius={preSubmitAreaRadiusM(centroid.lat)}
             clickable={false}
-            fillColor="#FF5C39"
+            fillColor="#16181D"
             fillOpacity={0.18}
-            strokeColor="#FF5C39"
+            strokeColor="#16181D"
             strokeOpacity={0.7}
             strokeWeight={2}
           />
@@ -212,7 +212,7 @@ function InteractiveMap({
                 width: 8,
                 height: 8,
                 borderRadius: "50%",
-                background: "#FF5C39",
+                background: "#16181D",
                 border: "1.5px solid rgba(255, 255, 255, 0.9)",
               }}
             />
@@ -239,7 +239,7 @@ function PriceTagPin() {
       <svg width={36} height={46} viewBox="0 0 32 42" style={{ display: "block" }}>
         <path
           d="M16 0 C 25 0 32 7 32 16 C 32 27 16 42 16 42 C 16 42 0 27 0 16 C 0 7 7 0 16 0 Z"
-          fill="#FF5C39"
+          fill="#16181D"
           stroke="#fff"
           strokeWidth={2.5}
         />

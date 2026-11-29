@@ -2,13 +2,17 @@
 
 import { useState } from "react";
 import { motion } from "framer-motion";
-import { Wordmark } from "@/components/Wordmark";
+import { Logo } from "@/components/brand/Logo";
+import { ForSaleSign, HangingRider } from "@/components/brand/ForSaleSign";
+import { FlapBoard, boardPrice } from "@/components/brand/FlapBoard";
+import { StringLights } from "@/components/brand/Bulbs";
+import { deltaLine } from "@/components/RevealRiders";
+import { Icon } from "@/components/Icons";
+import { useLast14 } from "./DailyIntro";
 import {
-  StageBackground,
-  SpotlightCones,
-  GrainOverlay,
   NextDailyCountdown,
   DarkIconButton,
+  GhostButton,
 } from "./DailyShared";
 import { MapExpandedModal } from "./map/MapExpandedModal";
 import { NotifyMeControl } from "./NotifyMeControl";
@@ -33,12 +37,6 @@ const fadeUpVariant = {
   }),
 };
 
-function formatPrice(n: number): string {
-  if (n >= 1_000_000) return `$${(n / 1_000_000).toFixed(n % 1_000_000 === 0 ? 0 : 1)}M`;
-  if (n >= 1_000) return `$${Math.round(n / 1_000)}K`;
-  return `$${n}`;
-}
-
 export function DailyLocked({
   result,
   storage,
@@ -53,198 +51,119 @@ export function DailyLocked({
   const [mapOpen, setMapOpen] = useState(false);
   const canShowMap = !!(listing?.map && result);
 
+  const days = useLast14();
+  const pctOff = result ? Math.abs(result.guess - result.actual) / result.actual : 0;
+
   return (
-    <div className="relative w-full h-full overflow-hidden text-paper">
-      <StageBackground soft />
-      <SpotlightCones />
-      <GrainOverlay opacity={0.3} />
-
-      {/* Header */}
-      <header className="absolute top-0 left-0 right-0 z-10 flex justify-between items-center px-4 md:px-9 py-5 md:py-[26px]">
-        <div style={{ filter: "invert(1) hue-rotate(180deg)" }}>
-          <Wordmark size={18} />
+    <div className="night relative h-full w-full overflow-y-auto" style={{ background: "var(--night)", color: "var(--night-ink)" }}>
+      <div className="mx-auto flex min-h-full max-w-[1080px] flex-col px-4 pb-8 md:px-10">
+        <div className="pt-3">
+          <StringLights days={days} />
         </div>
-        <DarkIconButton onClick={onExit} />
-      </header>
+        <header className="mt-2 flex items-start justify-between gap-2">
+          <Logo width={112} />
+          <DarkIconButton onClick={onExit} />
+        </header>
 
-      {/* Two-column layout — stacks on phone (message then photo card
-          with its own scroll area), side-by-side at md+. */}
-      <div className="absolute inset-0 z-[3] flex flex-col gap-6 md:grid md:grid-cols-2 md:gap-[70px] md:items-center pt-[72px] md:pt-[100px] px-4 md:px-20 pb-6 md:pb-[60px] overflow-y-auto">
-        {/* LEFT — message */}
-        <div>
-          {/* Done pill */}
-          <motion.div
-            custom={0} variants={fadeUpVariant} initial="hidden" animate="show"
-            className="inline-flex items-center gap-2.5 mb-[22px] px-3 py-1.5 rounded-pill text-sm font-bold tracking-[0.08em] text-emerald"
-            style={{
-              background: "rgba(46,111,74,0.22)",
-              boxShadow: "inset 0 0 0 1px rgba(46,111,74,0.4)",
-            }}
-          >
-            <svg width={14} height={14} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round">
-              <path d="M5 12l4 4 10-10" />
-            </svg>
-            DONE FOR TODAY
-          </motion.div>
-
-          {/* Headline */}
-          <motion.h1
-            custom={1} variants={fadeUpVariant} initial="hidden" animate="show"
-            className="display m-0 text-[clamp(48px,13vw,140px)] md:text-display-xl leading-[0.95] tracking-[-0.03em]"
-          >
-            See you<br />
-            <span className="text-spot italic">tomorrow.</span>
-          </motion.h1>
-
-          {/* Body copy */}
-          <motion.p
-            custom={2} variants={fadeUpVariant} initial="hidden" animate="show"
-            className="text-md leading-[1.55] text-paper-80 max-w-[40ch] mt-[22px] mb-7"
-          >
-            You played today's house. The next one drops at midnight Eastern — same time as the rest of the world.
-          </motion.p>
-
-          {/* Countdown card — stacks on phone so the countdown isn't
-              crushed next to the Notify Me control. */}
-          <motion.div
-            custom={3} variants={fadeUpVariant} initial="hidden" animate="show"
-            className="py-[18px] md:py-[22px] px-5 md:px-6 rounded-4 bg-paper-08 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 mb-5 md:mb-[22px]"
-            style={{ boxShadow: "inset 0 0 0 1px rgba(247,244,238,0.15)" }}
-          >
-            <div>
-              <div className="eyebrow text-paper-60 mb-1.5">
-                NEXT HOUSE IN
-              </div>
-              <NextDailyCountdown size={36} color="var(--spot)" />
-            </div>
-            <NotifyMeControl source="daily-locked" />
-          </motion.div>
-
-          {/* Buttons — stack full-width on phone, side-by-side at sm+. */}
-          <motion.div className="flex flex-col sm:flex-row gap-2 sm:gap-3"
-            custom={4} variants={fadeUpVariant} initial="hidden" animate="show"
-          >
-            <button
-              className="btn btn-primary py-4 px-[22px] text-sm rounded-2 w-full sm:w-auto"
-              onClick={onPractice}
-            >
-              Play practice rounds
-            </button>
-            <button
-              className="btn py-4 px-[22px] text-sm rounded-2 bg-[rgba(247,244,238,0.08)] text-paper w-full sm:w-auto"
-              onClick={onStats}
-              style={{ boxShadow: "inset 0 0 0 1px rgba(247,244,238,0.2)" }}
-            >
-              See your stats
-            </button>
-          </motion.div>
-        </div>
-
-        {/* RIGHT — today's locked card */}
-        <motion.div
-          custom={1} variants={fadeUpVariant} initial="hidden" animate="show"
-        >
-          <div className="eyebrow mb-3.5 text-paper-60">
-            Today's result · #{dailyNumber}
-          </div>
-
-          {/* Photo card */}
-          <div
-            className="relative aspect-[4/3] rounded-4 overflow-hidden bg-paper-08 mb-4"
-            style={{ boxShadow: "0 24px 60px -20px rgba(0,0,0,0.6), inset 0 0 0 1px rgba(247,244,238,0.1)" }}
-          >
-            {photoUrl && (
-              <img
-                src={photoUrl}
-                alt=""
-                className="absolute inset-0 w-full h-full object-cover object-center"
-              />
-            )}
-            <div
-              className="absolute inset-0"
-              style={{ background: "linear-gradient(180deg, rgba(0,0,0,0.2) 0%, rgba(0,0,0,0.75) 100%)" }}
-            />
-            {/* PLAYED badge */}
-            <div className="absolute top-[18px] right-[18px] px-3 py-1.5 rounded-pill bg-paper text-ink text-xs font-bold tracking-[0.1em] flex items-center gap-1.5">
-              <svg width={11} height={11} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round">
-                <rect x="5" y="11" width="14" height="10" rx="2" />
-                <path d="M8 11V7a4 4 0 0 1 8 0v4" />
+        <div className="mt-4 grid items-start gap-8 lg:grid-cols-2 lg:gap-14">
+          {/* Message */}
+          <motion.div custom={0} variants={fadeUpVariant} initial="hidden" animate="show">
+            <div className="mb-3 inline-flex items-center gap-2 rounded-[3px] px-2.5 py-1 text-sm font-bold" style={{ background: "var(--night-surface)", color: "var(--night-hit)" }}>
+              <svg width={14} height={14} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                <path d="M5 12l4 4 10-10" />
               </svg>
-              PLAYED
+              Done for today
             </div>
-            {result && (
-              <div className="absolute bottom-[18px] left-5 right-5 text-paper">
-                <div className="display text-lg italic mb-1">
-                  {result.streetAddress}
+            <h1 className="m-0 text-[34px] font-extrabold leading-[38px] text-night-ink lg:text-[56px] lg:leading-[60px]">
+              See you tomorrow.
+            </h1>
+            <p className="mb-6 mt-3 max-w-[40ch] text-[16px] font-medium leading-6 text-night-muted">
+              You played today&apos;s house. The next one drops at midnight Eastern, the same moment for everyone.
+            </p>
+
+            <div className="mb-5 flex flex-col gap-4 rounded-[10px] p-4 sm:flex-row sm:items-center sm:justify-between" style={{ background: "var(--night-surface)" }}>
+              <div>
+                <div className="mb-2 text-sm font-semibold text-night-muted">Next house in</div>
+                <NextDailyCountdown flap flapSize="md" />
+              </div>
+              <NotifyMeControl source="daily-locked" />
+            </div>
+
+            <div className="flex flex-col gap-3 sm:flex-row">
+              <button className="btn btn-night-primary w-full sm:w-auto" onClick={onPractice}>
+                Play practice rounds
+              </button>
+              <GhostButton onClick={onStats}>See your stats</GhostButton>
+            </div>
+          </motion.div>
+
+          {/* Today's sign: SOLD, the real price, your rider */}
+          <motion.div custom={1} variants={fadeUpVariant} initial="hidden" animate="show" className="flex flex-col items-center">
+            {photoUrl && (
+              <div className="flyer w-full max-w-[460px]" style={{ boxShadow: "none" }}>
+                <div className="relative w-full overflow-hidden" style={{ aspectRatio: "3 / 2", borderRadius: 5 }}>
+                  {/* eslint-disable-next-line @next/next/no-img-element */}
+                  <img src={photoUrl} alt="" className="absolute inset-0 h-full w-full object-cover object-center" />
                 </div>
-                <div className="text-sm opacity-85">
-                  {result.city}, {result.state}
+                <div className="flex h-[36px] items-center justify-between gap-2 px-[6px] pt-[6px] text-ink">
+                  <span className="truncate text-[15px] font-extrabold">{result ? result.streetAddress : listing?.city}</span>
+                  <span className="num flex-none text-[17px] text-muted">Daily {dailyNumber}</span>
                 </div>
               </div>
             )}
-          </div>
+            {result ? (
+              <ForSaleSign
+                night
+                bulbs="on"
+                sold="on"
+                className="mt-4 w-full max-w-[400px]"
+                board={<FlapBoard text={boardPrice(result.actual)} size="xl" label={`Listed at ${boardPrice(result.actual)}`} />}
+                riders={
+                  <HangingRider tone="night">
+                    <div className="flex items-baseline justify-center gap-2">
+                      <span className="text-xs font-semibold text-night-muted">You</span>
+                      <span className="num text-[22px] leading-7">{boardPrice(result.guess)}</span>
+                    </div>
+                    <div className="num text-[19px] leading-[22px]" style={{ color: result.accuracy >= 85 ? "var(--night-hit)" : "var(--night-miss)" }}>
+                      {deltaLine(pctOff, result.guess - result.actual)} · {result.accuracy}%
+                    </div>
+                  </HangingRider>
+                }
+              />
+            ) : (
+              <div className="mt-4 rounded-[10px] p-4 text-sm text-night-muted" style={{ background: "var(--night-surface)" }}>
+                Result details unavailable
+              </div>
+            )}
 
-          {/* Quick stat tiles */}
-          {result ? (
-            <div className="grid grid-cols-3 gap-2.5">
-              {[
-                { l: "YOUR GUESS", v: formatPrice(result.guess) },
-                { l: "ACTUAL", v: formatPrice(result.actual), accent: true },
-                { l: "ACCURACY", v: `${result.accuracy}%` },
-              ].map((s, i) => (
-                <div
-                  key={i}
-                  className="p-3.5 rounded-2 bg-paper-08"
-                  style={{ boxShadow: "inset 0 0 0 1px rgba(247,244,238,0.1)" }}
-                >
-                  <div className="eyebrow text-xs mb-1 text-paper-60">
-                    {s.l}
-                  </div>
-                  <div className={`display tnum text-lg italic ${s.accent ? "text-spot" : "text-paper"}`}>
-                    {s.v}
-                  </div>
-                </div>
-              ))}
-            </div>
-          ) : (
-            <div
-              className="p-3.5 rounded-2 bg-paper-08 text-paper-40 text-sm"
-              style={{ boxShadow: "inset 0 0 0 1px rgba(247,244,238,0.1)" }}
-            >
-              Result details unavailable
-            </div>
-          )}
+            {storage.currentStreak > 0 && (
+              <div className="mt-5 flex items-center gap-2 rounded-[3px] px-3 py-1.5 text-sm font-bold" style={{ background: "var(--night-surface)" }}>
+                <Icon.Flame size={14} />
+                <span className="num text-[18px]">{storage.currentStreak}</span> day streak
+                {storage.bestStreak > storage.currentStreak && (
+                  <span className="font-semibold text-night-muted">· best <span className="num text-[16px]">{storage.bestStreak}</span></span>
+                )}
+              </div>
+            )}
 
-          {/* Streak summary */}
-          {storage.currentStreak > 0 && (
-            <div className="mt-3.5 py-2.5 px-3.5 rounded-[10px] bg-[rgba(255,92,57,0.12)] flex items-center gap-2 text-accent text-sm font-bold">
-              🔥 {storage.currentStreak} day streak
-              {storage.bestStreak > storage.currentStreak && (
-                <span className="text-paper-40 font-normal text-sm">
-                  · best: {storage.bestStreak}
+            {canShowMap && (
+              <button
+                onClick={() => setMapOpen(true)}
+                className="btn mt-4 w-full max-w-[400px] justify-between"
+                style={{ background: "var(--night-surface)", color: "var(--night-ink)" }}
+              >
+                <span className="flex items-center gap-2">
+                  <svg width={14} height={14} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                    <path d="M21 10c0 7-9 13-9 13s-9-6-9-13a9 9 0 0 1 18 0z" />
+                    <circle cx="12" cy="10" r="3" />
+                  </svg>
+                  Map of today&apos;s house
                 </span>
-              )}
-            </div>
-          )}
-
-          {/* View map link — opens the revealed-mode modal */}
-          {canShowMap && (
-            <button
-              onClick={() => setMapOpen(true)}
-              className="btn mt-3.5 w-full py-3 px-3.5 text-sm rounded-[10px] bg-paper-08 text-paper flex items-center justify-between gap-2 cursor-pointer"
-              style={{ boxShadow: "inset 0 0 0 1px rgba(247,244,238,0.18)" }}
-            >
-              <span className="flex items-center gap-2">
-                <svg width={14} height={14} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round">
-                  <path d="M21 10c0 7-9 13-9 13s-9-6-9-13a9 9 0 0 1 18 0z" />
-                  <circle cx="12" cy="10" r="3" />
-                </svg>
-                View map of today's house
-              </span>
-              <span className="opacity-[0.55] text-sm">↗</span>
-            </button>
-          )}
-        </motion.div>
+                <span aria-hidden="true">↗</span>
+              </button>
+            )}
+          </motion.div>
+        </div>
       </div>
 
       {/* Map modal — revealed mode */}

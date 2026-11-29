@@ -40,8 +40,8 @@
     border-radius: 0 !important;
   }
   /* Smaller, more phone-appropriate headline size so neighborhood +
-     city + state fits without the italic 'G' overhanging. */
-  .map-modal-card .font-display.text-2xl {
+     city + state fits on one line. */
+  .map-modal-card .map-modal-title {
     font-size: 20px;
   }
   /* The enlarge toggle is a no-op on phones — the modal is already

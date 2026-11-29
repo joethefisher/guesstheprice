@@ -2,6 +2,8 @@
 
 import { useEffect, useState } from "react";
 import { getTodayET, formatCountdown } from "@/lib/daily/service";
+import { FlapBoard, type FlapSize } from "@/components/brand/FlapBoard";
+import { Bulb } from "@/components/brand/Bulbs";
 
 // ─── DailyBadge ───────────────────────────────────────────────────────────────
 
@@ -14,32 +16,17 @@ interface DailyBadgeProps {
 export function DailyBadge({ dailyNumber, size = "md", subtle = false }: DailyBadgeProps) {
   const big = size === "lg";
   const small = size === "sm";
-  const padding = big ? "8px 14px" : small ? "4px 9px" : "5px 11px";
-  const fontSize = big ? 12 : small ? 9 : 10;
-  const iconSize = big ? 16 : small ? 10 : 12;
-
   return (
     <div
-      className={`inline-flex items-center gap-2 rounded-pill flex-shrink-0 ${
-        subtle ? "bg-[rgba(255,214,107,0.18)] text-gold" : "bg-gold"
-      }`}
+      className="inline-flex flex-shrink-0 items-baseline gap-1.5 rounded-[3px]"
       style={{
-        padding,
-        color: subtle ? undefined : "#15110d",
-        boxShadow: subtle
-          ? "inset 0 0 0 1px rgba(200,163,72,0.45)"
-          : "0 4px 14px -6px rgba(200,163,72,0.7)",
+        padding: big ? "5px 10px" : small ? "2px 7px" : "3px 8px",
+        background: subtle ? "transparent" : "var(--night-surface)",
+        color: "var(--night-ink)",
       }}
     >
-      <svg aria-hidden="true" width={iconSize} height={iconSize} viewBox="0 0 16 16" fill="currentColor">
-        <path d="M8 0l2 5.5h6L11 9l2 6-5-3.5L3 15l2-6-5-3.5h6z" />
-      </svg>
-      <span
-        className="caption font-bold tracking-[0.16em]"
-        style={{ fontSize }}
-      >
-        DAILY · #{dailyNumber}
-      </span>
+      <span className="font-bold" style={{ fontSize: big ? 14 : small ? 11 : 12 }}>Daily</span>
+      <span className="num" style={{ fontSize: big ? 20 : small ? 14 : 17, lineHeight: 1.1 }}>{dailyNumber}</span>
     </div>
   );
 }
@@ -49,11 +36,16 @@ export function DailyBadge({ dailyNumber, size = "md", subtle = false }: DailyBa
 interface NextDailyCountdownProps {
   size?: number;
   color?: string;
+  /** Render as a small split-flap clock (B3), flipping once a second. */
+  flap?: boolean;
+  flapSize?: FlapSize;
 }
 
 export function NextDailyCountdown({
   size = 28,
   color = "var(--ink)",
+  flap = false,
+  flapSize = "md",
 }: NextDailyCountdownProps) {
   const [secondsLeft, setSecondsLeft] = useState(0);
 
@@ -89,6 +81,10 @@ export function NextDailyCountdown({
   const { h, m, s } = formatCountdown(secondsLeft);
   const colonSize = size * 0.7;
 
+  if (flap) {
+    return <FlapBoard text={`${h}:${m}:${s}`} size={flapSize} label={`${h} hours ${m} minutes ${s} seconds`} />;
+  }
+
   return (
     <span className="countdown" style={{ fontSize: size, color }}>
       <span>{h}</span>
@@ -101,43 +97,39 @@ export function NextDailyCountdown({
 }
 
 // ─── Stage background primitives ─────────────────────────────────────────────
+// B3: the daily is the one dark room. A flat, matte night surface: no
+// gradient, no vignette, no spotlight cones, no grain.
 
 export function StageBackground({ soft = false }: { soft?: boolean }) {
-  return <div className={soft ? "stage-bg-soft" : "stage-bg"} />;
+  void soft;
+  return <div className="stage-bg" />;
 }
 
+/** Retired (B3 has no spotlights). Kept so call sites compile. */
 export function SpotlightCones() {
-  return (
-    <>
-      <div className="spotlight-l" />
-      <div className="spotlight-r" />
-      <div className="spotlight" />
-    </>
-  );
+  return null;
 }
 
+/** Retired (B3 is flat colour). Kept so call sites compile. */
 export function GrainOverlay({ opacity = 0.3 }: { opacity?: number }) {
-  return (
-    <div
-      className="grain absolute inset-0 pointer-events-none z-[2]"
-      style={{ opacity }}
-    />
-  );
+  void opacity;
+  return null;
 }
 
 // ─── Bulbs row ────────────────────────────────────────────────────────────────
 
-export function BulbRow({ count = 14 }: { count?: number }) {
+/** A row of drawn marquee bulbs. `lit[i]` false draws an unlit bulb. */
+export function BulbRow({ count = 14, lit }: { count?: number; lit?: boolean[] }) {
   return (
-    <div className="bulbs">
+    <div className="flex items-center gap-[12px]" aria-hidden="true">
       {Array.from({ length: count }).map((_, i) => (
-        <span key={i} />
+        <Bulb key={i} lit={lit ? !!lit[i] : true} size={12} />
       ))}
     </div>
   );
 }
 
-// ─── Dark ghost button (for dark-bg screens) ──────────────────────────────────
+// ─── Night secondary button ───────────────────────────────────────────────────
 
 export function GhostButton({
   children,
@@ -150,39 +142,33 @@ export function GhostButton({
 }) {
   return (
     <button
-      className="btn bg-paper-08 text-paper px-[22px] py-4 text-sm rounded-2"
+      className="btn"
       onClick={onClick}
-      style={{
-        boxShadow: "inset 0 0 0 1.5px rgba(247,244,238,0.4)",
-        ...style,
-      }}
+      style={{ background: "var(--night-surface)", color: "var(--night-ink)", ...style }}
     >
       {children}
     </button>
   );
 }
 
-// ─── Dark close/icon button ───────────────────────────────────────────────────
+// ─── Night close/icon button ──────────────────────────────────────────────────
 
 export function DarkIconButton({ onClick, label = "Close" }: { onClick?: () => void; label?: string }) {
-  // Do NOT use the global .btn-icon class — it hardcodes a near-white
-  // background for light-theme screens (leaderboard/profile/play), which
-  // overrides bg-paper-08 here and leaves the X invisible against it. The
-  // dimensions + shape are inlined to keep the dark-theme styling intact.
   return (
     <button
-      className="btn bg-paper-08 text-paper grid place-items-center transition-colors hover:bg-[rgba(247,244,238,0.16)]"
+      className="grid place-items-center transition-transform duration-[80ms] active:translate-y-[2px]"
       onClick={onClick}
       aria-label={label}
       style={{
         width: 44,
         height: 44,
         padding: 0,
-        borderRadius: 999,
-        boxShadow: "inset 0 0 0 1px rgba(247,244,238,0.2)",
+        borderRadius: 10,
+        background: "var(--night-surface)",
+        color: "var(--night-ink)",
       }}
     >
-      <svg aria-hidden="true" width={16} height={16} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round">
+      <svg aria-hidden="true" width={16} height={16} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round">
         <path d="M5 5l14 14M19 5L5 19" />
       </svg>
     </button>

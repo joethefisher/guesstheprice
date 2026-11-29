@@ -43,8 +43,8 @@ export function NotifyMeControl({ source = "daily-locked" }: Props) {
     return (
       <button
         type="button"
-        className="btn px-4 py-3 text-sm rounded-[10px] bg-[rgba(247,244,238,0.1)] text-paper"
-        style={{ boxShadow: "inset 0 0 0 1px rgba(247,244,238,0.25)" }}
+        className="btn px-4 py-3 text-sm rounded-[10px] bg-[rgba(247,244,238,0.1)] text-night-ink"
+        
         onClick={() => setMode("input")}
       >
         Notify me
@@ -77,7 +77,7 @@ export function NotifyMeControl({ source = "daily-locked" }: Props) {
       setMode("success");
       events.notifyMeSubscribed({ source });
     } catch {
-      setError("Network hiccup — try again.");
+      setError("Network hiccup. Try again.");
       setMode("error");
     }
   }
@@ -97,8 +97,8 @@ export function NotifyMeControl({ source = "daily-locked" }: Props) {
           }}
           disabled={submitting}
           aria-label="Email address"
-          className="px-3 py-2.5 text-md rounded-[10px] bg-[rgba(247,244,238,0.08)] text-paper placeholder:text-paper-40 outline-none flex-1 min-w-0 sm:min-w-[220px] sm:flex-none"
-          style={{ boxShadow: "inset 0 0 0 1px rgba(247,244,238,0.2)" }}
+          className="px-3 py-2.5 text-md rounded-[10px] bg-[rgba(247,244,238,0.08)] text-night-ink placeholder:text-paper-40 outline-none flex-1 min-w-0 sm:min-w-[220px] sm:flex-none"
+          
         />
         <button
           type="submit"
@@ -109,7 +109,7 @@ export function NotifyMeControl({ source = "daily-locked" }: Props) {
         </button>
       </div>
       {error && (
-        <div className="text-xs text-accent" role="alert">{error}</div>
+        <div className="text-xs text-night-ink" role="alert">{error}</div>
       )}
     </form>
   );

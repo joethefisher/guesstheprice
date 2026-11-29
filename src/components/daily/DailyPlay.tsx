@@ -5,7 +5,10 @@ import { motion, AnimatePresence } from "framer-motion";
 import { Wordmark } from "@/components/Wordmark";
 import { PriceSlider } from "@/components/PriceSlider";
 import { PhotoCarousel } from "@/components/PhotoCarousel";
-import { Stat } from "@/components/GameChips";
+import { Stat, FactsRow } from "@/components/GameChips";
+import { ForSaleSign } from "@/components/brand/ForSaleSign";
+import { FlapBoard, boardPrice } from "@/components/brand/FlapBoard";
+import { useMediaQuery } from "@/components/brand/useMediaQuery";
 import { events } from "@/lib/analytics";
 import { YearSoldPill } from "@/components/YearSoldPill";
 import { Icon } from "@/components/Icons";
@@ -54,6 +57,7 @@ export function DailyPlay({
   // Terminal: /api/score returned 409 (no listPrice). Retrying can't succeed.
   const [unavailable, setUnavailable] = useState(false);
   const [showForfeit, setShowForfeit] = useState(false);
+  const desktop = useMediaQuery("(min-width: 1024px)");
 
   const { homes: savedHomes, add: addSavedHome, remove: removeSavedHome } = useSavedHomes();
   const isAlreadySaved = savedHomes.some((s) => s.listingId === listing.id);
@@ -108,34 +112,38 @@ export function DailyPlay({
     }
   }, [listing.id, guess, submitting, unavailable, onSubmit]);
 
+  const guessText = hasInteracted ? boardPrice(guess) : "$???,???";
+
   return (
-    <div className="relative w-full h-full bg-paper overflow-hidden flex flex-col">
+    <div className="night relative w-full h-full overflow-y-auto" style={{ background: "var(--night)", color: "var(--night-ink)" }}>
       {/* Header */}
-      <header className="flex-none flex items-center justify-between px-4 md:px-7 py-[18px] z-[5] border-b border-rule gap-2">
-        <div className="flex items-center gap-2 md:gap-3.5 min-w-0">
-          <Wordmark size={17} />
-          <div className="hidden sm:block w-px h-[18px] bg-rule" />
+      <header className="flex items-center justify-between gap-2 px-3 md:px-8 py-2.5 md:py-3">
+        <div className="flex items-center gap-2 md:gap-3 min-w-0">
+          <Wordmark variant="mark" />
           <DailyBadge dailyNumber={dailyNumber} />
-          <span className="hidden sm:inline tnum text-sm text-ink-mute truncate">
+          <span className="hidden sm:inline text-sm font-semibold text-night-muted truncate">
             {formatDateLabel(dateET)}
           </span>
         </div>
-        <div className="flex items-center gap-2 md:gap-3 flex-none">
+        <div className="flex items-center gap-2 flex-none">
           {currentStreak > 0 && (
-            <span className="hidden sm:flex items-center gap-1.5 px-3 py-1.5 rounded-pill bg-[rgba(255,92,57,0.1)] text-accent text-sm font-bold">
+            <span className="hidden sm:flex items-center gap-1.5 rounded-[3px] px-2 py-1" style={{ background: "var(--night-surface)" }}>
               <Icon.Flame size={13} />
-              <span className="tnum">{currentStreak} day streak</span>
+              <span className="num text-[17px] leading-5">{currentStreak}</span>
+              <span className="text-xs font-semibold text-night-muted">day streak</span>
             </span>
           )}
           <button
-            className="btn btn-icon cursor-pointer"
+            className="grid h-11 w-11 place-items-center rounded-[10px] cursor-pointer"
+            style={{ background: "var(--night-surface)", color: "var(--night-ink)" }}
             onClick={handleSaveToggle}
             aria-label={isAlreadySaved ? "Remove saved home" : "Save home"}
           >
             <Icon.Heart size={16} filled={isAlreadySaved} />
           </button>
           <button
-            className="btn btn-icon"
+            className="grid h-11 w-11 place-items-center rounded-[10px]"
+            style={{ background: "var(--night-surface)", color: "var(--night-ink)" }}
             onClick={() => setShowForfeit(true)}
             aria-label="Exit"
           >
@@ -144,90 +152,61 @@ export function DailyPlay({
         </div>
       </header>
 
-      {/* Main layout — stacks on phone (photo on top, controls below with
-          their own scroll), side-by-side at md+. The min-h-0 on both the
-          outer and inner column lets the right-side scroll area work. */}
-      <div className="flex-1 flex flex-col md:grid md:[grid-template-columns:minmax(0,1.55fr)_minmax(380px,1fr)] px-4 pb-4 md:px-7 md:pb-7 min-h-0 gap-4 md:gap-7 overflow-hidden">
-        {/* Photo */}
-        <div className="relative rounded-5 overflow-hidden shadow-photo mt-4 md:mt-7 h-[42vh] md:h-auto flex-none md:flex-auto">
-          <PhotoCarousel photos={listing.photos} />
-
-          {/* ONE GUESS badge overlay */}
-          <div
-            className="absolute top-4 left-4 z-[3] flex items-center gap-2 px-3.5 py-2 rounded-pill text-paper"
-            style={{
-              background: "rgba(15,17,13,0.78)",
-              backdropFilter: "blur(10px)",
-              boxShadow: "inset 0 0 0 1px rgba(255,214,107,0.4)",
-            }}
-          >
-            <svg aria-hidden="true" width={12} height={12} viewBox="0 0 16 16" fill="var(--spot)">
-              <path d="M8 0l2 5.5h6L11 9l2 6-5-3.5L3 15l2-6-5-3.5h6z" />
-            </svg>
-            <span className="text-xs font-bold tracking-[0.1em]">
-              ONE GUESS · NO DO-OVERS
-            </span>
-          </div>
-
-          {/* Bottom info */}
-          <div className="absolute bottom-[18px] left-[18px] right-[18px] z-[3] text-paper">
-            <div className="eyebrow text-paper-60 mb-1">
-              {listing.city}, {listing.state}
-            </div>
-          </div>
+      <div className="flex flex-col lg:grid lg:grid-cols-[60fr_40fr] lg:gap-8 px-3 md:px-8 pb-8 lg:items-start">
+        <div className="lg:sticky lg:top-4">
+          <PhotoCarousel photos={listing.photos} caption={`${listing.neighborhood ? `${listing.neighborhood}, ` : ""}${listing.city}, ${listing.state}`} />
         </div>
 
-        {/* Right column */}
-        <div className="pt-0 md:pt-7 flex flex-col md:overflow-y-auto flex-1 min-h-0">
-          {/* Property info */}
-          <div className="pb-[18px] mb-[18px] border-b border-rule">
-            <div className="flex items-center justify-between gap-3 mb-2.5">
-              <div className="eyebrow">Listed in {listing.city}</div>
-              <YearSoldPill year={listing.yearSold} />
-            </div>
-            <h2 className="h3 mb-2 text-ink">
-              {listing.neighborhood ? `${listing.neighborhood}, ` : ""}
-              <span className="text-ink-mute">{listing.city}, {listing.state}</span>
-            </h2>
-            <div className="flex flex-wrap gap-x-6 sm:gap-x-[18px] gap-y-2.5 mt-3">
-              {listing.beds && <Stat icon={Icon.Bed} label="bd" value={listing.beds} />}
-              {listing.baths && <Stat icon={Icon.Bath} label="ba" value={listing.baths} />}
-              {listing.sqft && <Stat icon={Icon.Sqft} label="sqft" value={listing.sqft.toLocaleString()} />}
-              {listing.yearBuilt && <Stat icon={Icon.Year} label="built" value={listing.yearBuilt} />}
-            </div>
+        <div className="flex flex-col mt-4 lg:mt-0 min-w-0">
+          <div className="flex items-center justify-between gap-3 mb-3">
+            <h1 className="m-0 text-[17px] leading-6 font-extrabold text-night-ink truncate">
+              One guess. No do-overs.
+            </h1>
+            <YearSoldPill year={listing.yearSold} night />
           </div>
+          <FactsRow night className="rounded-[10px] py-2.5" >
+            {listing.beds ? <Stat night icon={Icon.Bed} label="beds" value={listing.beds} /> : null}
+            {listing.baths ? <Stat night icon={Icon.Bath} label="baths" value={listing.baths} /> : null}
+            {listing.sqft ? <Stat night icon={Icon.Sqft} label="sqft" value={listing.sqft.toLocaleString()} /> : null}
+            {listing.yearBuilt ? <Stat night icon={Icon.Year} label="built" value={listing.yearBuilt} /> : null}
+          </FactsRow>
 
-          {/* Guess display */}
-          <div className="eyebrow mb-1.5">
-            Your <span className="text-accent font-bold">only</span> guess
-          </div>
-          <div className="display tnum text-display-l leading-none text-ink tracking-[-0.03em]">
-            ${guess.toLocaleString()}
+          {/* The sign, lights on */}
+          <div className="mt-5 flex justify-center">
+            <ForSaleSign
+              night
+              bulbs="on"
+              className="w-full max-w-[400px] lg:max-w-[520px]"
+              large={desktop}
+              board={<FlapBoard text={guessText} size={desktop ? "xxl" : "xl"} label={hasInteracted ? `Your guess $${guess.toLocaleString()}` : "No guess yet"} />}
+            />
           </div>
 
           {/* Slider */}
-          <div className="mt-[18px]">
-            <PriceSlider value={guess} onChange={handleSlider} />
+          <div className="mt-5 rounded-[10px] px-1 py-2" style={{ background: "var(--night-surface)" }}>
+            <PriceSlider value={guess} onChange={handleSlider} night />
           </div>
 
-          {/* Warning banner */}
-          <div
-            className="mt-5 px-3.5 py-3 rounded-[10px] text-sm flex items-center gap-2.5"
-            style={{
-              background: "rgba(200,163,72,0.12)",
-              color: "#7a6020",
-              boxShadow: "inset 0 0 0 1px rgba(200,163,72,0.3)",
-            }}
-          >
-            <svg aria-hidden="true" width={14} height={14} viewBox="0 0 24 24" fill="currentColor">
-              <path d="M12 2l11 19H1L12 2zm0 5l-7 12h14L12 7zm-1 4h2v4h-2zm0 5h2v2h-2z" />
-            </svg>
-            <span>Lock it in carefully — there's no second try until tomorrow.</span>
+          <p className="mt-3 mb-0 text-sm font-semibold text-night-muted">
+            Lock it in carefully. There&apos;s no second try until tomorrow.
+          </p>
+
+          {error && (
+            <div className="mt-2 text-sm font-semibold text-night-ink" role="alert">{error}</div>
+          )}
+
+          <div className="mt-4">
+            <button
+              className="btn btn-night-primary w-full"
+              onClick={handleSubmit}
+              disabled={submitting || unavailable}
+            >
+              {unavailable ? "Unavailable today" : submitting ? "Locking in…" : "Lock in my final answer"}
+            </button>
           </div>
 
-          {/* Neighborhood map preview — sits between warning + CTA per spec */}
           {listing.map && (
-            <div className="mt-3.5">
+            <div className="mt-6">
               <MapPreviewCard
                 listingId={listing.id}
                 city={listing.city}
@@ -238,25 +217,6 @@ export function DailyPlay({
               />
             </div>
           )}
-
-          {error && (
-            <div className="mt-2 text-accent text-sm" role="alert">{error}</div>
-          )}
-
-          {/* Submit CTA */}
-          <div className="mt-auto pt-[22px]">
-            <button
-              className="btn btn-primary w-full p-[22px] text-md rounded-3 flex items-center justify-between"
-              onClick={handleSubmit}
-              disabled={submitting || unavailable}
-              style={{ boxShadow: "0 1px 0 rgba(255,255,255,0.25) inset, 0 14px 32px -10px rgba(255,92,57,0.6)" }}
-            >
-              <span>
-                {unavailable ? "Unavailable today" : submitting ? "Locking in…" : "Lock in my final answer"}
-              </span>
-              {!submitting && !unavailable && <Icon.Arrow size={18} />}
-            </button>
-          </div>
         </div>
       </div>
 
@@ -285,31 +245,33 @@ function ForfeitModal({
       initial={{ opacity: 0 }}
       animate={{ opacity: 1 }}
       exit={{ opacity: 0 }}
-      className="absolute inset-0 z-50 grid place-items-center bg-ink-70"
-      style={{ backdropFilter: "blur(12px)" }}
+      className="fixed inset-0 z-50 grid place-items-center"
+      style={{ background: "rgba(20,23,28,0.82)" }}
     >
       <motion.div
         initial={{ scale: 0.94, opacity: 0 }}
         animate={{ scale: 1, opacity: 1 }}
         exit={{ scale: 0.94, opacity: 0 }}
         transition={{ duration: 0.2, ease: [0.22, 1, 0.36, 1] }}
-        className="bg-paper rounded-6 px-6 py-7 md:px-9 md:py-8 w-[calc(100vw-32px)] max-w-[440px] shadow-modal text-center"
+        className="rounded-[10px] px-6 py-7 md:px-9 md:py-8 w-[calc(100vw-32px)] max-w-[440px] text-center"
+        style={{ background: "var(--night-surface)", color: "var(--night-ink)" }}
       >
         <h2 className="h2 mb-3">
-          Forfeit today's house?
+          Forfeit today&apos;s house?
         </h2>
-        <p className="body text-ink-mute mb-7">
-          Your streak will reset to zero. You won't be able to play today's house again.
+        <p className="body text-night-muted mb-7">
+          Your streak will reset to zero. You won&apos;t be able to play today&apos;s house again.
         </p>
         <div className="flex gap-2.5">
           <button
-            className="btn btn-secondary flex-1"
+            className="btn btn-night-primary flex-1"
             onClick={onCancel}
           >
             Keep playing
           </button>
           <button
-            className="btn flex-1 bg-flag text-white shadow-none"
+            className="btn flex-1"
+            style={{ background: "var(--night)", color: "var(--night-ink)" }}
             onClick={onConfirm}
           >
             Yes, forfeit

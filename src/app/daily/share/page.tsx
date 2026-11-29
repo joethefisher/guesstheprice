@@ -1,5 +1,6 @@
 import { type Metadata } from "next";
 import Link from "next/link";
+import Image from "next/image";
 import { parseSharePayloadServer, bucketEmoji, accuracyToBucket } from "@/lib/daily/service";
 
 interface Props {
@@ -10,20 +11,20 @@ export async function generateMetadata({ searchParams }: Props): Promise<Metadat
   const { v } = await searchParams;
   const payload = v ? parseSharePayloadServer(v) : null;
   if (!payload) {
-    return { title: "Daily Result · Pricetag" };
+    return { title: "Daily result | Guess the Price" };
   }
   const recent = payload.h.slice(-7);
   const emojiRow = recent.map((v) => (v != null ? bucketEmoji(accuracyToBucket(v)) : "⬜")).join("");
   return {
-    title: `Pricetag #${payload.n} — ${payload.a}% · ${payload.c}, ${payload.t}`,
-    description: `${emojiRow} · 🔥${payload.s} day streak. Can you beat it?`,
+    title: `Guess the Price #${payload.n}: ${payload.a}% · ${payload.c}, ${payload.t}`,
+    description: `${emojiRow} · ${payload.s} day streak. Can you beat it?`,
     openGraph: {
-      title: `Pricetag #${payload.n} — ${payload.a}% accurate`,
+      title: `Guess the Price #${payload.n}: ${payload.a}% accurate`,
       description: `${emojiRow} · Can you guess the price of a home in ${payload.c}, ${payload.t}?`,
     },
     twitter: {
       card: "summary",
-      title: `Pricetag #${payload.n} — ${payload.a}%`,
+      title: `Guess the Price #${payload.n}: ${payload.a}%`,
       description: `${emojiRow} · Can you do better?`,
     },
   };
@@ -35,7 +36,7 @@ export default async function DailySharePage({ searchParams }: Props) {
 
   if (!payload) {
     return (
-      <div className="min-h-screen flex flex-col items-center justify-center gap-5 bg-paper">
+      <div className="min-h-screen flex flex-col items-center justify-center gap-5 bg-sky px-6 text-center">
         <h2 className="display m-0 text-2xl text-ink">
           This link has expired.
         </h2>
@@ -43,7 +44,7 @@ export default async function DailySharePage({ searchParams }: Props) {
           Daily results are only shareable for a limited time.
         </p>
         <Link href="/daily" className="btn btn-primary text-base">
-          Play today's house →
+          Play today&apos;s house
         </Link>
       </div>
     );
@@ -56,77 +57,59 @@ export default async function DailySharePage({ searchParams }: Props) {
     year: "numeric",
   });
 
+  // B3 share squares: yellow bullseye-ish, green close, slate way off.
   function accuracyColor(v: number): string {
-    if (v >= 90) return "#4CAF50";
-    if (v >= 80) return "#8BC34A";
-    if (v >= 70) return "#FFC107";
-    if (v >= 60) return "#FF9800";
-    return "#9E9E9E";
+    if (v >= 98) return "#FFCE1F";
+    if (v >= 85) return "#3DDC84";
+    return "#8B94A0";
   }
 
   return (
-    <div className="min-h-screen flex flex-col items-center justify-center bg-ink py-10 px-5">
-      <div
-        className="w-full max-w-narrow rounded-7 bg-[rgba(247,244,238,0.04)] overflow-hidden"
-        style={{ boxShadow: "inset 0 0 0 1px rgba(247,244,238,0.1), 0 40px 80px -20px rgba(0,0,0,0.6)" }}
-      >
-        {/* Header strip */}
-        <div className="px-6 pt-5 pb-4 border-b border-[rgba(247,244,238,0.08)] flex justify-between items-center">
+    <div className="night min-h-screen flex flex-col items-center justify-center py-10 px-5" style={{ background: "var(--night)", color: "var(--night-ink)" }}>
+      <Image src="/brand/logo.svg" alt="Guess the Price" width={132} height={95} style={{ width: 132, height: 95 }} priority />
+      <div className="mt-6 w-full max-w-narrow overflow-hidden rounded-[10px]" style={{ background: "var(--night-surface)" }}>
+        <div className="flex items-center justify-between px-5 pt-5 pb-4" style={{ borderBottom: "1px solid var(--night-hairline)" }}>
           <div>
-            <div className="eyebrow text-paper-40 text-xs mb-1">
-              DAILY #{payload.n} · {date}
+            <div className="text-xs font-semibold text-night-muted mb-1">
+              Daily <span className="num text-[14px]">{payload.n}</span>, {date}
             </div>
-            <div className="text-paper font-semibold text-sm">
+            <div className="text-[15px] font-bold text-night-ink">
               {payload.c}, {payload.t}
             </div>
           </div>
-          <div className="display tnum text-display-l leading-none text-accent tracking-[-0.03em]">
-            {payload.a}
-            <span className="text-lg text-paper-40">%</span>
+          <div className="num text-[48px] leading-none text-night-ink">
+            {payload.a}<span className="text-[24px] text-night-muted">%</span>
           </div>
         </div>
 
-        {/* Emoji history grid */}
-        <div className="px-6 pt-5 pb-4">
-          <div className="eyebrow text-paper-40 text-xs mb-3">
-            LAST 7 DAYS
-          </div>
+        <div className="px-5 pt-4 pb-4">
+          <div className="text-xs font-semibold text-night-muted mb-2.5">Last 7 days</div>
           <div className="flex gap-[5px]">
             {recent.map((v, i) => {
               const isToday = i === recent.length - 1;
-              const bg = v == null ? "rgba(247,244,238,0.06)" : accuracyColor(v) + "40";
-              const border = isToday ? "2px solid var(--accent)" : "1px solid rgba(247,244,238,0.08)";
               return (
                 <div
                   key={i}
-                  className="flex-1 h-9 rounded-md grid place-items-center text-md"
-                  style={{ background: bg, border }}
-                >
-                  {v == null ? "·" : bucketEmoji(accuracyToBucket(v))}
-                </div>
+                  className="flex-1 h-9 rounded-[3px]"
+                  style={{ background: v == null ? "var(--night)" : accuracyColor(v), boxShadow: isToday ? "0 0 0 2px var(--bulb-lit)" : "none" }}
+                  title={v == null ? "Missed" : `${v}%`}
+                />
               );
             })}
           </div>
-          <div className="mt-2.5 text-sm text-paper-40 text-right">
-            🔥 {payload.s} day streak
+          <div className="mt-2.5 text-sm font-semibold text-night-muted text-right">
+            <span className="num text-[16px] text-night-ink">{payload.s}</span> day streak
           </div>
         </div>
 
-        {/* CTA */}
-        <div className="px-6 pb-6 flex flex-col gap-2.5">
-          <Link href="/daily" className="btn btn-primary text-base justify-between">
-            <span>Play today's house</span>
-            <span>→</span>
+        <div className="px-5 pb-5 flex flex-col gap-2.5">
+          <Link href="/daily" className="btn btn-night-primary">
+            Play today&apos;s house
           </Link>
-          <div className="text-center text-sm text-paper-40">
-            Can you get closer to the actual price?
+          <div className="text-center text-sm font-medium text-night-muted">
+            Can you get closer to the real price?
           </div>
         </div>
-      </div>
-
-      {/* Wordmark below card */}
-      <div className="mt-7 text-paper-40 text-sm font-semibold tracking-[0.12em]">
-        PRICETAG
       </div>
     </div>
   );

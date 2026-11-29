@@ -282,7 +282,7 @@ export function buildShareText(
   const recent = history.slice(-7).filter((v) => v !== null) as number[];
   const emojiRow = recent.map((v) => bucketEmoji(accuracyToBucket(v))).join("");
   const lines = [
-    `Pricetag #${dailyNumber} — ${accuracy}%`,
+    `Guess the Price #${dailyNumber}: ${accuracy}%`,
     emojiRow,
     `🔥${streak} · guesstheprice.ai`,
   ];

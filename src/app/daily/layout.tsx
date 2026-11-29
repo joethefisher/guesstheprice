@@ -5,13 +5,13 @@ import type { Metadata } from "next";
 // a server-component layout. The canonical and OG live across the whole
 // /daily subtree.
 export const metadata: Metadata = {
-  title: "Daily — Pricetag",
+  title: "Daily | Guess the Price",
   description:
-    "Today's daily Pricetag round. One house, one guess. Build a streak across days.",
+    "Today's daily Guess the Price round. One house, one guess. Build a streak across days.",
   alternates: { canonical: "/daily" },
   openGraph: {
-    title: "Daily round — Pricetag",
-    description: "One house, one guess, one streak. Pricetag's daily mode.",
+    title: "Daily round | Guess the Price",
+    description: "One house, one guess, one streak. The Guess the Price daily.",
     url: "/daily",
     type: "website",
   },

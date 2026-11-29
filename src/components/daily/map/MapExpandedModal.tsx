@@ -62,8 +62,7 @@ export function MapExpandedModal({
         onClick={onClose}
         className={`map-modal-backdrop fixed inset-0 z-[60] grid place-items-center ${expanded ? "p-0" : "p-6"}`}
         style={{
-          background: "rgba(15, 13, 10, 0.55)",
-          backdropFilter: "blur(8px)",
+          background: "rgba(22, 24, 29, 0.72)",
         }}
       >
         <motion.div
@@ -89,7 +88,7 @@ export function MapExpandedModal({
               <div className={`eyebrow mb-1 ${revealed ? "text-accent" : "text-ink-mute"}`}>
                 {revealed ? "Exact location" : "Neighborhood"}
               </div>
-              <div className="font-display italic font-medium text-2xl leading-none text-ink whitespace-nowrap overflow-hidden text-ellipsis">
+              <div className="map-modal-title font-extrabold text-2xl leading-none text-ink whitespace-nowrap overflow-hidden text-ellipsis">
                 {neighborhood ? `${neighborhood}, ` : ""}
                 <span className="text-ink-mute">
                   {city}, {state}
@@ -140,7 +139,7 @@ export function MapExpandedModal({
                 type="button"
                 onClick={onClose}
                 aria-label="Close map"
-                className="map-modal-close w-10 h-10 rounded-2 border-none bg-accent text-white cursor-pointer grid place-items-center transition-colors hover:bg-accent-deep"
+                className="map-modal-close w-10 h-10 rounded-2 border-none bg-ink text-sign-cream cursor-pointer grid place-items-center transition-colors hover:bg-black"
               >
                 <svg
                   width={16}
@@ -176,10 +175,9 @@ export function MapExpandedModal({
             {/* Pre-submit callout pill */}
             {!revealed && (
               <div
-                className="absolute left-1/2 bottom-[22px] -translate-x-1/2 py-2.5 px-4 rounded-pill text-paper text-sm font-semibold tracking-[0.06em] whitespace-nowrap"
+                className="absolute left-1/2 bottom-[22px] -translate-x-1/2 py-2.5 px-4 rounded-[6px] text-sign-cream text-sm font-semibold whitespace-nowrap"
                 style={{
-                  background: "rgba(15, 13, 10, 0.78)",
-                  backdropFilter: "blur(8px)",
+                  background: "#16181D",
                 }}
               >
                 Exact location reveals after you lock in
@@ -211,7 +209,7 @@ export function MapExpandedModal({
               <LegendSwatch color="#c8d8b8" label="Park" />
               <LegendSwatch color="#cfe1ec" label="Water" />
               <LegendSwatch color="#f5e1a0" label="Arterial" />
-              <LegendSwatch color="#FF5C39" label={revealed ? "Pin" : "Area"} />
+              <LegendSwatch color="#16181D" label={revealed ? "Pin" : "Area"} />
             </div>
             <div className="text-xs text-ink-quiet tracking-[0.06em] uppercase font-mono">
               Stylized · Not to scale

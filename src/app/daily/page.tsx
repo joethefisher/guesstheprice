@@ -228,8 +228,8 @@ export default function DailyPage() {
   if (route === "loading") {
     return (
       <div className="stage-bg fixed inset-0 grid place-items-center">
-        <div className="text-paper-40 text-sm font-mono">
-          Loading today's house…
+        <div className="text-night-muted text-sm font-semibold">
+          Loading today&apos;s house…
         </div>
       </div>
     );
@@ -237,10 +237,10 @@ export default function DailyPage() {
 
   if (fetchError && route !== "locked" && route !== "stats") {
     return (
-      <div className="fixed inset-0 grid place-items-center" style={{ background: "#15110d" }}>
-        <div className="text-center text-paper">
-          <div className="display text-3xl mb-4">Couldn't load today's house.</div>
-          <button className="btn btn-primary" onClick={onExit}>Go back</button>
+      <div className="fixed inset-0 grid place-items-center px-6" style={{ background: "var(--night)" }}>
+        <div className="text-center text-night-ink">
+          <div className="text-[24px] font-extrabold leading-[30px] mb-4">Couldn&apos;t load today&apos;s house.</div>
+          <button className="btn btn-night-primary" onClick={onExit}>Go back</button>
         </div>
       </div>
     );

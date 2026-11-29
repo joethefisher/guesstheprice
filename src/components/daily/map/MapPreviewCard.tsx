@@ -36,7 +36,7 @@ export function MapPreviewCard({
   // If we have no map data at all, don't render the card.
   if (!map) return null;
 
-  const eyebrow = revealed ? "EXACT LOCATION" : "NEIGHBORHOOD";
+  const eyebrow = revealed ? "Exact location" : "Neighborhood";
   const headline = neighborhood ?? city;
   const sub = neighborhood ? `${city}, ${state}` : state;
 
@@ -47,21 +47,19 @@ export function MapPreviewCard({
         onClick={() => setOpen(true)}
         onMouseEnter={() => setHovered(true)}
         onMouseLeave={() => setHovered(false)}
-        className={`map-preview-card grid items-center gap-4 w-full p-0 bg-paper rounded-3 overflow-hidden cursor-pointer text-left transition-[border-color,box-shadow,transform] duration-200 ${
-          hovered ? "border border-ink -translate-y-px" : "border border-rule translate-y-0"
+        className={`map-preview-card grid items-center gap-4 w-full p-[6px] bg-surface rounded-card overflow-hidden cursor-pointer text-left transition-[box-shadow,transform] duration-[80ms] active:translate-y-[3px] ${
+          hovered ? "-translate-y-px" : "translate-y-0"
         }`}
         aria-label={`Open map of ${headline}`}
         style={{
-          gridTemplateColumns: "120px 1fr auto",
-          boxShadow: hovered
-            ? "0 10px 24px -14px rgba(26,26,26,0.35)"
-            : "0 1px 0 var(--rule)",
+          gridTemplateColumns: "112px 1fr auto",
+          boxShadow: "var(--shadow-noon)",
         }}
       >
         {/* Thumbnail */}
         <div
-          className="w-[120px] h-[84px] relative border-r border-rule"
-          style={{ background: "#f0e9d8" }}
+          className="w-[112px] h-[76px] relative overflow-hidden"
+          style={{ background: "#DCE9F3", borderRadius: 5 }}
         >
           <MapRenderer
             listingId={listingId}
@@ -77,10 +75,10 @@ export function MapPreviewCard({
 
         {/* Middle */}
         <div className="min-w-0 py-2.5">
-          <div className={`eyebrow text-xs mb-1 tracking-[0.12em] ${revealed ? "text-accent" : "text-ink-mute"}`}>
+          <div className="eyebrow mb-1">
             {eyebrow}
           </div>
-          <div className="font-display italic font-medium text-md leading-[1.15] text-ink whitespace-nowrap overflow-hidden text-ellipsis">
+          <div className="font-extrabold text-[16px] leading-5 text-ink whitespace-nowrap overflow-hidden text-ellipsis">
             {headline}
           </div>
           <div className="text-sm text-ink-mute mt-0.5 whitespace-nowrap overflow-hidden text-ellipsis">
@@ -90,8 +88,8 @@ export function MapPreviewCard({
 
         {/* Expand chip */}
         <div
-          className={`map-preview-chip flex items-center gap-1.5 py-2 px-3.5 mr-3.5 rounded-pill border border-rule text-sm font-semibold tracking-[0.04em] whitespace-nowrap transition-colors duration-200 ${
-            hovered ? "bg-ink text-paper" : "bg-transparent text-ink"
+          className={`map-preview-chip flex items-center gap-1.5 py-2 px-3 mr-2 rounded-[6px] text-[13px] font-extrabold uppercase whitespace-nowrap transition-colors duration-150 ${
+            hovered ? "bg-ink text-sign-cream" : "bg-sky text-ink"
           }`}
         >
           <span className="map-preview-chip-label">View map</span>

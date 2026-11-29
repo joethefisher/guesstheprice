@@ -1,16 +1,15 @@
 "use client";
 
-import { motion } from "framer-motion";
-import { Wordmark } from "@/components/Wordmark";
-import {
-  StageBackground,
-  SpotlightCones,
-  GrainOverlay,
-  BulbRow,
-  DarkIconButton,
-  NextDailyCountdown,
-} from "./DailyShared";
+import { useEffect, useState } from "react";
+import { motion, useReducedMotion } from "framer-motion";
+import { Logo } from "@/components/brand/Logo";
+import { ForSaleSign } from "@/components/brand/ForSaleSign";
+import { FlapBoard } from "@/components/brand/FlapBoard";
+import { StringLights, type BulbState } from "@/components/brand/Bulbs";
+import { DarkIconButton, NextDailyCountdown } from "./DailyShared";
 import { Icon } from "@/components/Icons";
+import { loadStorage } from "@/lib/daily/service";
+import { useMediaQuery } from "@/components/brand/useMediaQuery";
 
 interface Props {
   dailyNumber: number;
@@ -21,23 +20,31 @@ interface Props {
   onExit: () => void;
 }
 
-const staggerContainer = {
-  hidden: {},
-  show: { transition: { staggerChildren: 0.08, delayChildren: 0.4 } },
-};
-const wordVariant = {
-  hidden: { opacity: 0, y: 20 },
-  show: { opacity: 1, y: 0, transition: { duration: 0.4, ease: [0.22, 1, 0.36, 1] } },
-};
-
 function formatDateLabel(dateET: string): string {
   if (!dateET) return "";
   const d = new Date(dateET + "T12:00:00Z");
-  return d.toLocaleDateString("en-US", {
-    weekday: "long", month: "long", day: "numeric", year: "numeric",
-  }).toUpperCase();
+  return d.toLocaleDateString("en-US", { weekday: "long", month: "long", day: "numeric" });
 }
 
+/** Last 14 days for the string lights: lit if played, unlit if missed. */
+export function useLast14(): boolean[] {
+  const [days, setDays] = useState<boolean[]>(() => Array(14).fill(false));
+  useEffect(() => {
+    try {
+      const h = loadStorage().history ?? [];
+      const last = h.slice(-14).map((v) => v != null);
+      setDays([...Array(Math.max(0, 14 - last.length)).fill(false), ...last]);
+    } catch { /* storage unavailable */ }
+  }, []);
+  return days;
+}
+
+/**
+ * Daily intro (B3 Night): the one dark room. String lights across the top
+ * (one bulb per day of your last 14), the logo, "One house. One guess.", the
+ * FOR SALE sign on its post in the night lawn with its bulbs on, the cream
+ * OPEN TODAY'S HOUSE button and a flap clock counting to the next house.
+ */
 export function DailyIntro({
   dailyNumber,
   dateET,
@@ -46,159 +53,105 @@ export function DailyIntro({
   onBegin,
   onExit,
 }: Props) {
+  const days = useLast14();
+  const reduced = useReducedMotion();
+  const desktop = useMediaQuery("(min-width: 1024px)");
+  // One clockwise chase when the daily page loads, then the bulbs stay on.
+  const [bulbs, setBulbs] = useState<BulbState>(reduced ? "on" : "chase");
+  useEffect(() => {
+    if (reduced) return;
+    const id = window.setTimeout(() => setBulbs("on"), 1200);
+    return () => window.clearTimeout(id);
+  }, [reduced]);
+
   return (
-    <div className="relative w-full h-full overflow-hidden">
-      <StageBackground />
-      <SpotlightCones />
-      <GrainOverlay opacity={0.35} />
-
-      {/* Header */}
-      <motion.header
-        initial={{ opacity: 0 }}
-        animate={{ opacity: 1 }}
-        transition={{ duration: 0.4 }}
-        className="absolute top-5 md:top-[26px] left-4 right-4 md:left-9 md:right-9 z-10 flex justify-between items-center gap-2"
-      >
-        <div style={{ filter: "invert(1) hue-rotate(180deg)" }}>
-          <Wordmark size={18} />
+    <div className="night relative flex h-full w-full flex-col overflow-y-auto" style={{ background: "var(--night)", color: "var(--night-ink)" }}>
+      <div className="mx-auto flex w-full max-w-[1080px] flex-1 flex-col px-4 md:px-10">
+        {/* String lights */}
+        <div className="pt-3">
+          <StringLights days={days} chase={!reduced} />
         </div>
-        <div className="flex items-center gap-[18px]">
-          <span className="flex items-center gap-2 text-sm text-paper-80">
-            <span className="pulse-dot" />
-            playing now
-          </span>
-          <DarkIconButton onClick={onExit} />
-        </div>
-      </motion.header>
 
-      {/* Center stage */}
-      <div className="absolute inset-0 z-[5] flex flex-col items-center justify-center px-5 md:px-[60px] text-center pt-16 pb-20 md:pt-0 md:pb-0 overflow-y-auto">
-        {/* Plaque + bulbs */}
-        <motion.div
-          initial={{ opacity: 0, y: -20 }}
-          animate={{ opacity: 1, y: 0 }}
-          transition={{ duration: 0.5, delay: 0.15, ease: [0.22, 1, 0.36, 1] }}
-          className="flex flex-col items-center mb-[26px] gap-4"
-        >
-          <div className="plaque text-sm">
-            <span className="not-italic font-sans text-xs tracking-[0.22em] font-bold">
-              NOW OPEN
-            </span>
-          </div>
-          <BulbRow count={14} />
-        </motion.div>
-
-        {/* Date eyebrow */}
-        <motion.div
-          initial={{ opacity: 0 }}
-          animate={{ opacity: 1 }}
-          transition={{ duration: 0.4, delay: 0.3 }}
-          className="eyebrow mb-3.5 tracking-[0.22em]"
-          style={{ color: "rgba(255,214,107,0.85)" }}
-        >
-          DAILY #{dailyNumber}{dateET ? ` · ${formatDateLabel(dateET)}` : ""}
-        </motion.div>
-
-        {/* Headline — word-by-word stagger */}
-        <motion.h1
-          variants={staggerContainer}
-          initial="hidden"
-          animate="show"
-          className="display m-0 text-paper leading-[0.95] max-w-[16ch] tracking-[-0.03em] flex flex-wrap justify-center"
-          style={{
-            // Lower min so 'One house.' fits on 375px without overflow.
-            fontSize: "clamp(44px, 13vw, 120px)",
-            textShadow: "0 4px 40px rgba(255,214,107,0.25)",
-            gap: "0 0.25em",
-          }}
-        >
-          {["One", "house."].map((w, i) => (
-            <motion.span key={i} variants={wordVariant}>{w}</motion.span>
-          ))}
-          <br className="w-full" />
-          {["One", "guess."].map((w, i) => (
-            <motion.span
-              key={`b${i}`}
-              variants={wordVariant}
-              className={i === 1 ? "text-spot" : "text-paper"}
-            >
-              {w}
-            </motion.span>
-          ))}
-        </motion.h1>
-
-        {/* Subhead */}
-        <motion.p
-          initial={{ opacity: 0, y: 10 }}
-          animate={{ opacity: 1, y: 0 }}
-          transition={{ duration: 0.4, delay: 0.8 }}
-          className="text-md leading-[1.5] text-paper-80 max-w-[44ch] mt-7 mb-9"
-        >
-          Everyone gets the same house today. No do-overs.
-          See how close you land and where you rank.
-        </motion.p>
-
-        {/* CTA */}
-        <motion.button
-          initial={{ opacity: 0 }}
-          animate={{ opacity: 1 }}
-          transition={{ duration: 0.3, delay: 0.9 }}
-          className="btn bg-accent text-white py-4 md:py-6 px-7 md:px-10 text-md rounded-4 inline-flex items-center gap-3 w-full sm:w-auto max-w-[360px]"
-          onClick={onBegin}
-          style={{ boxShadow: "0 1px 0 rgba(255,255,255,0.3) inset, 0 20px 50px -10px rgba(255,92,57,0.6)" }}
-        >
-          Open today's listing
-          <Icon.Arrow size={20} />
-        </motion.button>
-
-        {/* Streak + countdown footer strip */}
-        <motion.div
-          initial={{ opacity: 0 }}
-          animate={{ opacity: 1 }}
-          transition={{ duration: 0.3, delay: 1.0 }}
-          className="flex flex-wrap items-center justify-center gap-x-5 gap-y-2 md:gap-7 mt-7 md:mt-[38px] text-paper-80 text-sm"
-        >
-          {currentStreak > 0 && (
-            <>
-              <span className="flex items-center gap-2">
-                <Icon.Flame size={14} />
-                <span className="text-paper font-bold tnum">
-                  {currentStreak}
-                </span>
-                <span>day streak</span>
+        {/* Header */}
+        <header className="mt-2 flex items-start justify-between gap-2">
+          <Logo width={112} priority />
+          <div className="flex items-center gap-3">
+            {currentStreak > 0 && (
+              <span className="flex items-center gap-1.5 rounded-[3px] px-2 py-1" style={{ background: "var(--night-surface)" }}>
+                <Icon.Flame size={13} />
+                <span className="num text-[17px] leading-5">{currentStreak}</span>
+                <span className="text-xs font-semibold text-night-muted">day streak</span>
               </span>
-              <span className="w-px h-3.5 bg-paper-20" />
-            </>
-          )}
-          {streakBroken && (
-            <span style={{ color: "rgba(255,92,57,0.85)" }}>
-              Streak reset — missed a day
-            </span>
-          )}
-          <span>
-            Next house in{" "}
-            <span className="text-paper font-mono font-bold">
-              <NextDailyCountdown size={13} color="var(--paper)" />
-            </span>
-          </span>
-        </motion.div>
+            )}
+            <DarkIconButton onClick={onExit} />
+          </div>
+        </header>
+
+        <div className="mt-4 grid flex-1 items-center gap-8 lg:grid-cols-[1fr_1fr] lg:items-end lg:gap-14">
+          {/* Words */}
+          <motion.div
+            initial={{ opacity: 0, y: 10 }}
+            animate={{ opacity: 1, y: 0 }}
+            transition={{ duration: 0.3, ease: [0.2, 0.8, 0.2, 1] }}
+            className="text-center lg:self-center lg:text-left"
+          >
+            <h1 className="m-0 text-[34px] font-extrabold leading-[38px] tracking-[-0.01em] text-night-ink lg:text-[56px] lg:leading-[60px]">
+              One house.<br />One guess.
+            </h1>
+            <p className="mx-auto mb-0 mt-3 max-w-[34ch] text-[16px] font-medium leading-6 text-night-muted lg:mx-0">
+              Daily <span className="num text-[19px] text-night-ink">{dailyNumber}</span>
+              {dateET ? `, ${formatDateLabel(dateET)}` : ""}. Everyone gets the same house.
+            </p>
+            {streakBroken && (
+              <p className="mx-auto mb-0 mt-2 max-w-[34ch] text-sm font-semibold text-night-muted lg:mx-0">
+                Streak reset. You missed a day.
+              </p>
+            )}
+
+            <div className="mt-6 hidden lg:block">
+              <button className="btn btn-night-primary px-8" onClick={onBegin}>
+                Open today&apos;s house
+              </button>
+              <Countdown className="mt-6" />
+            </div>
+          </motion.div>
+
+          {/* The sign, lights on */}
+          <div className="flex flex-col items-center">
+            <ForSaleSign
+              night
+              mount="post"
+              postHeight={desktop ? 72 : 40}
+              large={desktop}
+              bulbs={bulbs}
+              bulbStepMs={30}
+              className="w-full max-w-[360px] lg:max-w-[480px]"
+              board={<FlapBoard text="$???,???" size={desktop ? "xxl" : "xl"} label="Today's price, hidden" />}
+            />
+          </div>
+        </div>
       </div>
 
-      {/* Footer marquee strip */}
-      <motion.div
-        initial={{ opacity: 0 }}
-        animate={{ opacity: 1 }}
-        transition={{ duration: 0.4, delay: 1.1 }}
-        className="hidden md:flex absolute bottom-6 left-9 right-9 z-10 justify-between items-center px-[22px] py-3.5 rounded-2 bg-paper-08 text-paper-95 text-sm"
-        style={{
-          backdropFilter: "blur(12px)",
-          boxShadow: "inset 0 0 0 1px rgba(247,244,238,0.08)",
-        }}
-      >
-        <span>One guess. No do-overs. Resets at midnight Eastern.</span>
-        <span className="text-paper-40">·</span>
-        <span>Same house for everyone, everywhere.</span>
-      </motion.div>
+      {/* Night lawn, full width; the post stands in it */}
+      <div className="-mt-3 h-[36px] w-full flex-none lg:h-[56px]" style={{ background: "var(--night-lawn)" }} aria-hidden="true" />
+
+      <div className="mx-auto w-full max-w-[1080px] px-4 md:px-10">
+        <div className="flex flex-col items-center gap-5 py-6 lg:hidden">
+          <button className="btn btn-night-primary w-full max-w-[360px]" onClick={onBegin}>
+            Open today&apos;s house
+          </button>
+          <Countdown />
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function Countdown({ className = "" }: { className?: string }) {
+  return (
+    <div className={`flex items-center justify-center gap-3 lg:justify-start ${className}`}>
+      <span className="text-sm font-semibold text-night-muted">Next house in</span>
+      <NextDailyCountdown flap flapSize="md" />
     </div>
   );
 }
