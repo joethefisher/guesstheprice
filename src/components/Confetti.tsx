@@ -2,7 +2,7 @@
 
 import { useRef } from "react";
 
-const PALETTE = ["#FF5C39", "#4A6741", "#A8C5DA", "#C8A348", "#1A1A1A", "#EDE6D6"];
+const PALETTE = ["#D7263D", "#FFCE1F", "#12703F", "#FFF4DC", "#16181D", "#58B368"];
 
 type Piece = { x: number; delay: number; dur: number; rot: number; size: number; color: string; shape: number };
 

@@ -35,7 +35,7 @@ export function NumberTicker({ value, duration = 1100, prefix = "$", className =
   }, [value, duration, onDone]);
 
   return (
-    <span className={`tnum ${className}`} aria-live="polite">
+    <span className={`num ${className}`} aria-live="polite">
       {prefix}{n.toLocaleString("en-US")}
     </span>
   );

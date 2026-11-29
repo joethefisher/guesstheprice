@@ -1,18 +1,15 @@
 import Link from "next/link";
+import { Logo, HouseMark } from "./brand/Logo";
 
-export function Wordmark({ size = 20 }: { size?: number }) {
+/**
+ * Brand mark link to home. `variant="logo"` (default) is the full marquee
+ * house logo; `variant="mark"` is the 28px "$" house used in game headers so
+ * the FOR SALE sign stays the only large red object on the game screen.
+ */
+export function Wordmark({ size = 20, variant = "logo" }: { size?: number; variant?: "logo" | "mark" }) {
   return (
-    <Link href="/" className="inline-flex items-center" style={{ gap: 9, textDecoration: "none" }}>
-      <svg role="img" aria-label="Pricetag logo" width={size + 4} height={size + 4} viewBox="0 0 28 28" fill="none">
-        <path d="M3 6 L17 4 L25 14 L11 24 Z" fill="var(--ink)" />
-        <circle cx="13" cy="9" r="1.6" fill="var(--paper)" />
-      </svg>
-      <span
-        className="font-display italic"
-        style={{ fontSize: size, letterSpacing: "-0.025em", color: "var(--ink)", fontWeight: 500 }}
-      >
-        pricetag
-      </span>
+    <Link href="/" className="inline-flex items-center" style={{ textDecoration: "none" }} aria-label="Guess the Price home">
+      {variant === "mark" ? <HouseMark size={28} /> : <Logo width={Math.round(size * 5)} />}
     </Link>
   );
 }
