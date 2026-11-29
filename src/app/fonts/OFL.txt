@@ -1,11 +1,12 @@
 Fonts in this directory are licensed under the SIL Open Font License 1.1.
 They are NOT covered by the repository's MIT license.
 
-fraunces-latin.woff2, fraunces-italic-latin.woff2 — Fraunces
-jetbrains-mono-latin.woff2 — JetBrains Mono
+montserrat-latin.woff2 — Montserrat (wght 500-900 instance, latin subset)
+archivo-latin.woff2 — Archivo (wght 600-900, wdth 62-100 instance, latin subset)
 
 ================================================================
-Copyright 2018 The Fraunces Project Authors (https://github.com/undercasetype/Fraunces)
+Copyright 2011 The Montserrat Project Authors (https://github.com/JulietaUla/Montserrat)
+Copyright 2020 The Archivo Project Authors (https://github.com/Omnibus-Type/Archivo)
 
 This Font Software is licensed under the SIL Open Font License, Version 1.1.
 This license is copied below, and is also available with a FAQ at:

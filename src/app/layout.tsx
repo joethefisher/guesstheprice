@@ -8,14 +8,16 @@ import { Footer } from "@/components/Footer";
 
 // Viewport-level PWA hints. theme-color drives the address-bar tint on
 // mobile (Chrome / Safari); paired with manifest.ts which declares the
-// PWA shell. Pricetag is mobile-first; Daily mode pairs perfectly with
+// PWA shell. Guess the Price is mobile-first; Daily mode pairs perfectly with
 // Add-to-Home-Screen.
 export const viewport: Viewport = {
   themeColor: [
-    { media: "(prefers-color-scheme: light)", color: "#F7F4EE" },
-    { media: "(prefers-color-scheme: dark)", color: "#1A1A1A" },
+    { media: "(prefers-color-scheme: light)", color: "#E4F1FB" },
+    { media: "(prefers-color-scheme: dark)", color: "#E4F1FB" },
   ],
-  colorScheme: "light dark",
+  // B3 does not follow the system dark-mode setting in v1: freeplay is day,
+  // only the daily is night (set by that page itself).
+  colorScheme: "light",
   width: "device-width",
   initialScale: 1,
   // viewportFit=cover lets env(safe-area-inset-*) report real notch /
@@ -27,35 +29,28 @@ export const viewport: Viewport = {
 };
 
 // Fonts are self-hosted (src/app/fonts/, latin subset, SIL OFL 1.1;
-// Fraunces latin-ext lives in public/fonts/, declared in globals.css)
-// rather than loaded via next/font/google: the Google variant downloads
-// the files from fonts.gstatic.com on every build, and a flaky fetch
-// there failed a production deploy (58d431b, 2026-11-15). Same files
-// Google serves — Fraunces is a variable font carrying the opsz / SOFT /
-// WONK axes; JetBrains Mono is a variable-weight file (400–800), declared 400–500
-// to keep today's rendering (bold is synthesized from 500).
-const fraunces = localFont({
-  src: [
-    { path: "./fonts/fraunces-latin.woff2", weight: "100 900", style: "normal" },
-    { path: "./fonts/fraunces-italic-latin.woff2", weight: "100 900", style: "italic" },
-  ],
-  variable: "--font-fraunces",
+// Montserrat latin-ext lives in public/fonts/, declared in globals.css)
+// rather than loaded via next/font/google: the Google variant downloads the
+// files from fonts.gstatic.com on every build, and a flaky fetch there failed
+// a production deploy (58d431b, 2026-11-15). Same upstream files Google
+// serves, instanced to the weights/widths B3 uses.
+// Words: Montserrat (variable wght 500-900).
+const montserrat = localFont({
+  src: [{ path: "./fonts/montserrat-latin.woff2", weight: "500 900", style: "normal" }],
+  variable: "--font-words",
   display: "swap",
-  // next/font/local would size the fallback from the file's default
-  // instance (weight 900), ~10% wider than Google's Regular-based
-  // metrics. Keep Google's exact values instead: "Fraunces Fallback"
-  // is declared in globals.css.
-  adjustFontFallback: false,
-  fallback: ["Fraunces Ext", "Fraunces Fallback"],
+  fallback: ["Montserrat Ext", "system-ui", "sans-serif"],
 });
 
-const jetbrainsMono = localFont({
-  src: [{ path: "./fonts/jetbrains-mono-latin.woff2", weight: "400 500", style: "normal" }],
-  variable: "--font-mono",
+// Numbers: Archivo (variable wght 600-900, wdth 62-100). Set condensed via
+// font-variation-settings "wdth" 62 (the .tnum / .num / .flap-cell classes).
+const archivo = localFont({
+  src: [{ path: "./fonts/archivo-latin.woff2", weight: "600 900", style: "normal" }],
+  variable: "--font-numbers",
   display: "swap",
-  // No metric-adjusted Arial stand-in: the Tailwind stack falls back to
-  // ui-monospace / SF Mono, a closer match for a monospace face.
+  declarations: [{ prop: "font-stretch", value: "62% 100%" }],
   adjustFontFallback: false,
+  fallback: ["system-ui", "sans-serif"],
 });
 
 export const metadata: Metadata = {
@@ -71,7 +66,7 @@ export const metadata: Metadata = {
     description: "Guess the price of real homes. It's harder than you think.",
     type: "website",
     url: "/",
-    siteName: "Pricetag",
+    siteName: "Guess the Price",
     images: [{ url: "/opengraph-image", width: 1200, height: 630, alt: "Guess the Housing Price!" }],
   },
   twitter: {
@@ -88,7 +83,7 @@ export const metadata: Metadata = {
 const websiteSchema = {
   "@context": "https://schema.org",
   "@type": "WebSite",
-  name: "Pricetag",
+  name: "Guess the Price",
   alternateName: "Guess the Housing Price",
   url: "https://guesstheprice.ai",
   description:
@@ -101,21 +96,8 @@ export default function RootLayout({
   children: React.ReactNode;
 }) {
   return (
-    <html lang="en" className={`${fraunces.variable} ${jetbrainsMono.variable}`}>
-      <head>
-        {/* General Sans via Fontshare — not available in next/font/google */}
-        <link rel="dns-prefetch" href="https://api.fontshare.com" />
-        <link
-          rel="preconnect"
-          href="https://api.fontshare.com"
-          crossOrigin="anonymous"
-        />
-        <link
-          href="https://api.fontshare.com/v2/css?f[]=general-sans@400,500,600,700&display=swap"
-          rel="stylesheet"
-        />
-      </head>
-      <body className="min-h-screen bg-paper text-ink">
+    <html lang="en" className={`${montserrat.variable} ${archivo.variable}`}>
+      <body className="min-h-screen bg-sky text-ink">
           <script
             type="application/ld+json"
             dangerouslySetInnerHTML={{ __html: JSON.stringify(websiteSchema) }}

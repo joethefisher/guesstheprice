@@ -2,97 +2,145 @@
 @tailwind components;
 @tailwind utilities;
 
-/* Metric-matched stand-in for Fraunces while the webfont loads (see
-   layout.tsx). Values are the ones next/font/google generated from
-   Fraunces Regular, so swapping in the real font doesn't reflow text. */
-@font-face {
-  font-family: "Fraunces Fallback";
-  src: local("Times New Roman");
-  ascent-override: 84.71%;
-  descent-override: 22.09%;
-  line-gap-override: 0%;
-  size-adjust: 115.45%;
-}
-
-/* Fraunces latin-ext (ā, ī, ł… — Hawaiian / Polish place names in the
-   listings data). Separate family listed in the Fraunces fallback stack
+/* Montserrat latin-ext (ā, ī, ł: Hawaiian / Polish place names in the
+   listings data). Separate family listed in the words fallback stack
    (layout.tsx), so the browser only downloads it when a page actually
-   contains one of these characters — same behavior as Google's loader. */
+   contains one of these characters. */
 @font-face {
-  font-family: "Fraunces Ext";
+  font-family: "Montserrat Ext";
   font-style: normal;
-  font-weight: 100 900;
+  font-weight: 500 900;
   font-display: swap;
-  src: url("/fonts/fraunces-latin-ext.woff2") format("woff2");
-  unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C4, U+2113, U+2C60-2C7F, U+A720-A7FF;
-}
-@font-face {
-  font-family: "Fraunces Ext";
-  font-style: italic;
-  font-weight: 100 900;
-  font-display: swap;
-  src: url("/fonts/fraunces-italic-latin-ext.woff2") format("woff2");
-  unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C4, U+2113, U+2C60-2C7F, U+A720-A7FF;
+  src: url("/fonts/montserrat-latin-ext.woff2") format("woff2");
+  unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+1E00-1E9F;
 }
 
+/* Guess the Price, Direction B3 "For Sale -> Sold".
+   Tokens mirror tailwind.config.js and the token sketch in
+   design/inspiration/direction-b3.md. */
 :root {
-  /* Ink / paper */
-  --ink: #1A1A1A;
-  --ink-soft: #2C2C2A;
-  --ink-mute: rgba(26, 26, 26, 0.6);
-  --ink-quiet: rgba(26, 26, 26, 0.4);
-  --rule: rgba(26, 26, 26, 0.12);
-  --paper: #F7F4EE;
-  --cream: #EDE6D6;
+  /* Day (primary) */
+  --sky: #E4F1FB;
+  --surface: #FFFFFF;
+  --ink: #16181D;
+  --muted: #4F5B67;
+  --hairline: #8FA6B8;
+  --rule: #C9D8E4;
+  --noon: #B9CCDA;
+  --lawn: #58B368;
+  --hit: #12703F;
+  --miss: #5B6472;
+  --red-text: #8E1424;
 
-  /* Paper-on-dark scale — text over photos / dark surfaces */
-  --paper-strong: rgba(247, 244, 238, 0.95);
-  --paper-default: rgba(247, 244, 238, 0.80);
-  --paper-mute: rgba(247, 244, 238, 0.60);
-  --paper-quiet: rgba(247, 244, 238, 0.40);
+  /* The sign */
+  --sign-red: #D7263D;
+  --sign-rail: #8E1424;
+  --sign-cream: #FFF4DC;
+  --sold: #FFCE1F;
+  --on-sold: #8E1424;
 
-  /* Accent + extended palette */
-  --accent: #FF5C39;
-  --accent-deep: #E84A28;
-  --moss: #4A6741;
-  --flag: #C8472D;
-  --sky: #A8C5DA;
-  --gold: #C8A348;
-  --spot: #FFD66B;
-  --emerald: #2E6F4A;
-  --velvet: #8B2A2A;
+  /* Flaps */
+  --flap-recess: #16181D;
+  --flap-cell: #23262D;
+  --flap-top: #343842;
+  --flap-bottom: #0E0F12;
+  --flap-digit: #FFF4DC;
 
-  /* Type families */
-  /* --font-fraunces / --font-mono are set by next/font (layout.tsx) and
-     resolve to whatever family names the build generates — don't
-     hard-code "Fraunces" / "JetBrains Mono" here, they won't match. */
-  --display: var(--font-fraunces), "Georgia", serif;
-  --body: "General Sans", -apple-system, system-ui, sans-serif;
-  --mono: var(--font-mono), ui-monospace, "SF Mono", monospace;
+  /* Bulbs */
+  --bulb-socket: #8E1424;
+  --bulb-lit: #FFF3CF;
+  --bulb-core: #FFFFFF;
+  --bulb-unlit: #B8747C;
 
-  /* Type scale — 10 steps. Every fontSize in components MUST snap to one of these. */
-  --text-xs: 11px;
+  /* Night (the daily only) */
+  --night: #14171C;
+  --night-surface: #1F232B;
+  --night-ink: #FFF4DC;
+  --night-muted: #9AA3AD;
+  --night-hairline: #3A404B;
+  --night-lawn: #1F4D33;
+  --night-hit: #3DDC84;
+  --night-miss: #8B94A0;
+
+  /* Legacy aliases (pre-rebrand names) onto B3 */
+  --paper: var(--sky);
+  --cream: var(--surface);
+  --accent: var(--ink);
+  --ink-mute: var(--muted);
+  --ink-quiet: #6A7682;
+  --ink-soft: var(--ink);
+  --paper-strong: var(--sign-cream);
+  --paper-default: var(--sign-cream);
+  --paper-mute: var(--night-muted);
+  --paper-quiet: var(--night-muted);
+  --moss: var(--hit);
+  --flag: var(--miss);
+  --gold: var(--hit);
+  --spot: var(--sold);
+  --emerald: var(--hit);
+  --velvet: var(--sign-rail);
+
+  /* Shadows: one hard noon shadow by day, none at night */
+  --shadow-noon: 0 4px 0 var(--noon);
+  --shadow-pressed: 0 1px 0 var(--noon);
+  --shadow-rider: 0 3px 0 rgba(22, 24, 29, 0.28);
+
+  /* Radius */
+  --r-cell: 3px;
+  --r-rider: 3px;
+  --r-sign: 6px;
+  --r-card: 10px;
+  --r-button: 10px;
+
+  /* Type families. --font-words / --font-numbers are set by next/font
+     (layout.tsx). Words are Montserrat, numbers are Archivo condensed. */
+  --display: var(--font-words), system-ui, sans-serif;
+  --body: var(--font-words), system-ui, sans-serif;
+  --numbers: var(--font-numbers), system-ui, sans-serif;
+  --mono: var(--numbers);
+
+  /* Type scale (step names kept from the old scale) */
+  --text-xs: 12px;
   --text-sm: 13px;
-  --text-base: 15px;
+  --text-base: 16px;
   --text-md: 17px;
   --text-lg: 20px;
   --text-xl: 24px;
-  --text-2xl: 32px;
-  --text-3xl: 44px;
-  /* Display floors lowered so tabular numbers like $12,500,000 fit on a
-     375px viewport without truncation. Growth curve is unchanged for
-     tablet/desktop — the clamp maxes stay the same. */
-  --text-display-l: clamp(40px, 9vw, 78px);
-  --text-display-xl: clamp(48px, 11vw, 140px);
+  --text-2xl: 30px;
+  --text-3xl: 40px;
+  --text-display-l: clamp(30px, 5vw, 56px);
+  --text-display-xl: clamp(36px, 6vw, 56px);
 
   /* Container widths */
   --w-narrow: 440px;
   --w-default: 760px;
   --w-wide: 1080px;
 
-  /* Easing */
-  --ease: cubic-bezier(0.32, 0.72, 0, 1);
-  --ease-out: cubic-bezier(0.22, 1, 0.36, 1);
+  /* Motion: durations (ms) */
+  --d-flap: 40ms;
+  --d-flap-spin: 30ms;
+  --d-press: 80ms;
+  --d-controls-exit: 160ms;
+  --d-rider-drop: 200ms;
+  --d-slap: 120ms;
+  --d-sign-jolt: 480ms;
+  --d-result-flip: 240ms;
+  --d-tier-drop: 180ms;
+  --d-next-in: 160ms;
+  --d-photo-slide: 220ms;
+  --d-sold-peel: 140ms;
+  --d-day-night: 300ms;
+  --d-bulb-flash: 150ms;
+
+  /* Motion: easing */
+  --ease-slap: cubic-bezier(0.7, 0, 1, 1);
+  --ease-drop: cubic-bezier(0.55, 0, 1, 0.45);
+  --ease-settle: cubic-bezier(0.2, 0.8, 0.2, 1);
+  --ease-swing: cubic-bezier(0.34, 1.56, 0.64, 1);
+  --ease-standard: cubic-bezier(0.2, 0, 0, 1);
+  /* Legacy names */
+  --ease: var(--ease-standard);
+  --ease-out: var(--ease-settle);
 }
 
 * { box-sizing: border-box; }
@@ -100,23 +148,19 @@
 html, body {
   margin: 0;
   padding: 0;
-  /* Use the dynamic viewport unit (dvh) so full-height sections survive
-     iOS Safari's collapsing address bar. 100vh on iOS Safari would push
-     any pinned-bottom controls off-screen when the toolbar shows. */
+  /* dvh so full-height sections survive iOS Safari's collapsing toolbar. */
   min-height: 100dvh;
-  background: var(--paper);
+  background: var(--sky);
   color: var(--ink);
   font-family: var(--body);
   font-size: 16px;
   line-height: 1.5;
-  font-feature-settings: "ss01", "cv11";
+  font-weight: 500;
   -webkit-font-smoothing: antialiased;
   text-rendering: optimizeLegibility;
 }
 
-/* No horizontal scroll on mobile. If any screen genuinely needs a wider
-   layout than the viewport, it can opt out with `overflow-x: auto` on
-   its own container. */
+/* No horizontal scroll on mobile. */
 html, body { overflow-x: hidden; }
 
 button, input, select, textarea {
@@ -124,9 +168,7 @@ button, input, select, textarea {
   color: inherit;
 }
 
-/* iOS Safari auto-zooms when a focused form field has a font-size below
-   16px. The zoom-in disrupts the user and often doesn't zoom back out.
-   Floor every form input at 16px to suppress it. */
+/* iOS Safari auto-zooms when a focused field is below 16px. */
 input, select, textarea {
   font-size: max(16px, 1em);
 }
@@ -142,101 +184,89 @@ button {
   padding: 0;
 }
 
-/* Kill the grey tap-flash on iOS/Android. We provide our own :active
-   feedback (.btn:active already handles the scale/translate press state). */
 button, a, input, select, textarea, [role="button"] {
   -webkit-tap-highlight-color: transparent;
 }
 
 img { display: block; max-width: 100%; }
 
-/* ─── Safe-area insets (iPhone notch / home indicator) ─────────────
-   Apply these on anything pinned to a screen edge so content clears the
-   notch and home-bar. Paired with viewportFit:"cover" in layout.tsx. */
+/* ─── Safe-area insets (iPhone notch / home indicator) ───────────── */
 .pt-safe { padding-top: env(safe-area-inset-top); }
 .pb-safe { padding-bottom: env(safe-area-inset-bottom); }
 .pl-safe { padding-left: env(safe-area-inset-left); }
 .pr-safe { padding-right: env(safe-area-inset-right); }
-/* Combined with existing padding — adds safe-area ON TOP of your value. */
 .pt-safe-plus { padding-top: calc(env(safe-area-inset-top) + var(--pad, 0px)); }
 .pb-safe-plus { padding-bottom: calc(env(safe-area-inset-bottom) + var(--pad, 0px)); }
 
-/* ─── Grain texture ─────────────────────────── */
-.grain::before {
-  content: "";
-  position: absolute;
-  inset: 0;
-  pointer-events: none;
-  background-image: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='240' height='240'><filter id='n'><feTurbulence type='fractalNoise' baseFrequency='0.9' numOctaves='2' stitchTiles='stitch'/><feColorMatrix values='0 0 0 0 0  0 0 0 0 0  0 0 0 0 0  0 0 0 0.45 0'/></filter><rect width='100%' height='100%' filter='url(%23n)' opacity='0.6'/></svg>");
-  opacity: 0.06;
-  mix-blend-mode: multiply;
-  z-index: 1;
-  border-radius: inherit;
-}
+/* The old grain texture is retired (B3 is flat colour). The class is kept
+   as a no-op so markup that still carries it renders cleanly. */
+.grain::before { content: none; }
 
 /* ─── Typography utilities ──────────────────── */
-/* Wrapped in @layer components so per-element Tailwind color/size utilities
-   (e.g. text-paper-40 on a dark surface) can override the defaults below. */
 @layer components {
+  /* Small sentence-case label. Not letterspaced, not capitals. */
   .eyebrow {
     font-family: var(--body);
-    font-size: 11px;
-    font-weight: 500;
-    letter-spacing: 0.16em;
-    text-transform: uppercase;
-    color: var(--ink-mute);
+    font-size: 12px;
+    line-height: 16px;
+    font-weight: 600;
+    letter-spacing: 0;
+    text-transform: none;
+    color: var(--muted);
   }
 
   .caption {
     font-family: var(--body);
     font-size: 12px;
-    font-weight: 500;
-    letter-spacing: 0.08em;
-    text-transform: uppercase;
+    line-height: 16px;
+    font-weight: 600;
+    letter-spacing: 0;
+    text-transform: none;
   }
 
+  /* Display words: Montserrat ExtraBold, never italic. */
   .display {
     font-family: var(--display);
-    font-weight: 500;
-    font-style: italic;
-    font-optical-sizing: auto;
-    letter-spacing: -0.02em;
-    line-height: 0.95;
+    font-weight: 800;
+    font-style: normal;
+    letter-spacing: -0.01em;
+    line-height: 1.05;
   }
 
-  .tnum {
+  /* Every price, score, count and clock: Archivo condensed ExtraBold. */
+  .tnum, .num {
+    font-family: var(--numbers);
     font-variant-numeric: tabular-nums;
     font-feature-settings: "tnum";
+    font-variation-settings: "wdth" 62;
+    font-stretch: 62%;
+    font-weight: 800;
+    letter-spacing: 0.01em;
   }
 }
 
-/* ─── Headings (semantic + visual) ─────────── */
-/* Every heading in components should use one of these utilities instead of inline fontSize. */
+/* ─── Headings ─────────── */
 .h1 {
   font-family: var(--display);
-  font-weight: 500;
-  font-style: italic;
+  font-weight: 800;
   font-size: var(--text-3xl);
-  line-height: 1.0;
-  letter-spacing: -0.02em;
+  line-height: 1.08;
+  letter-spacing: -0.015em;
   margin: 0;
 }
 .h2 {
   font-family: var(--display);
-  font-weight: 500;
-  font-style: italic;
+  font-weight: 800;
   font-size: var(--text-2xl);
-  line-height: 1.05;
-  letter-spacing: -0.02em;
+  line-height: 1.12;
+  letter-spacing: -0.01em;
   margin: 0;
 }
 .h3 {
   font-family: var(--display);
-  font-weight: 500;
-  font-style: italic;
-  font-size: var(--text-xl);
-  line-height: 1.1;
-  letter-spacing: -0.015em;
+  font-weight: 800;
+  font-size: var(--text-lg);
+  line-height: 1.25;
   margin: 0;
 }
 .lede {
@@ -247,71 +277,83 @@ img { display: block; max-width: 100%; }
 }
 .body {
   font-family: var(--body);
-  font-weight: 400;
+  font-weight: 500;
   font-size: var(--text-base);
   line-height: 1.5;
 }
 .body-sm {
   font-family: var(--body);
-  font-weight: 400;
+  font-weight: 500;
   font-size: var(--text-sm);
   line-height: 1.45;
 }
 
 /* ─── Buttons ─────────────────────────────────
-   Wrapped in @layer components so Tailwind utility classes
-   (e.g. `hidden`, `w-8`, `flex`) in a className can override these —
-   outside the layer, these rules load AFTER utilities and would win
-   on same-specificity by source order. */
+   In @layer components so Tailwind utilities in a className can override.
+   B3: radius 10, uppercase Montserrat ExtraBold 16, ink action colour,
+   hard noon shadow that shortens when pressed. */
 @layer components {
 .btn {
   display: inline-flex;
   align-items: center;
   justify-content: center;
   gap: 10px;
-  padding: 16px 24px;
-  border-radius: 14px;
+  min-height: 48px;
+  padding: 14px 22px;
+  border-radius: var(--r-button);
   font-family: var(--body);
-  font-weight: 600;
-  font-size: 15px;
-  letter-spacing: -0.01em;
-  transition: transform 200ms var(--ease), background-color 200ms var(--ease), box-shadow 200ms var(--ease);
+  font-weight: 800;
+  font-size: 16px;
+  line-height: 20px;
+  letter-spacing: 0.02em;
+  text-transform: uppercase;
+  transition: transform var(--d-press) var(--ease-standard), box-shadow var(--d-press) var(--ease-standard), background-color 160ms var(--ease-standard);
   white-space: nowrap;
   cursor: pointer;
   border: none;
 }
-.btn:active { transform: translateY(1px) scale(0.99); }
+.btn:active { transform: translateY(3px); }
 
-.btn-primary {
-  background: var(--accent);
-  color: #fff;
-  box-shadow: 0 1px 0 rgba(255,255,255,0.25) inset, 0 8px 20px -8px rgba(255, 92, 57, 0.5);
-}
-.btn-primary:hover { background: var(--accent-deep); }
-.btn-primary:disabled {
-  background: rgba(26,26,26,0.1);
-  color: var(--ink-quiet);
-  box-shadow: none;
-  cursor: not-allowed;
-}
-
+.btn-primary,
 .btn-ink {
   background: var(--ink);
-  color: var(--paper);
+  color: var(--sign-cream);
+  box-shadow: var(--shadow-noon);
 }
-.btn-ink:hover { background: #000; }
+.btn-primary:active, .btn-ink:active { box-shadow: var(--shadow-pressed); }
+.btn-primary:hover, .btn-ink:hover { background: #000; }
+.btn-primary:disabled {
+  background: #C9D8E4;
+  color: #4F5B67;
+  box-shadow: none;
+  cursor: not-allowed;
+  transform: none;
+}
+
+/* Night: cream fill, night-black text. */
+.btn-night-primary {
+  background: var(--night-ink);
+  color: var(--night);
+}
+.btn-night-primary:hover { background: #fff; }
+.btn-night-primary:disabled { background: var(--night-hairline); color: var(--night-muted); cursor: not-allowed; transform: none; }
 
 .btn-secondary {
-  background: transparent;
+  background: var(--surface);
   color: var(--ink);
-  box-shadow: inset 0 0 0 1.5px var(--ink);
+  box-shadow: var(--shadow-noon);
 }
-.btn-secondary:hover { background: var(--ink); color: var(--paper); }
+.btn-secondary:active { box-shadow: var(--shadow-pressed); }
+.btn-secondary:hover { background: #F4F9FD; }
 
 .btn-ghost {
   background: transparent;
   color: var(--ink);
-  padding: 10px 14px;
+  min-height: 40px;
+  padding: 10px 12px;
+  text-transform: none;
+  font-weight: 700;
+  letter-spacing: 0;
 }
 .btn-ghost:hover { text-decoration: underline; text-underline-offset: 4px; }
 
@@ -319,13 +361,16 @@ img { display: block; max-width: 100%; }
   width: 44px;
   height: 44px;
   padding: 0;
-  border-radius: 999px;
-  background: rgba(247,244,238,0.92);
-  box-shadow: inset 0 0 0 1px var(--rule);
+  border-radius: var(--r-button);
+  background: var(--surface);
+  color: var(--ink);
+  box-shadow: 0 3px 0 var(--noon);
   display: grid;
   place-items: center;
+  transition: transform var(--d-press) var(--ease-standard), box-shadow var(--d-press) var(--ease-standard);
 }
-.btn-icon:hover { background: var(--paper); }
+.btn-icon:active { transform: translateY(2px); box-shadow: var(--shadow-pressed); }
+.btn-icon:hover { background: #F4F9FD; }
 } /* end @layer components (buttons) */
 
 /* ─── Focus ─────────────────────────────────── */
@@ -334,6 +379,7 @@ img { display: block; max-width: 100%; }
   outline-offset: 2px;
   border-radius: 4px;
 }
+.night :focus-visible { outline-color: var(--night-ink); }
 
 /* ─── Misc ──────────────────────────────────── */
 .hairline {
@@ -343,7 +389,87 @@ img { display: block; max-width: 100%; }
   margin: 0;
 }
 
-/* ─── Animations ───────────────────────────── */
+/* Flyer card: white mat, radius 10 outside / 5 inside, noon shadow. */
+.flyer {
+  background: var(--surface);
+  border-radius: var(--r-card);
+  padding: 6px;
+  box-shadow: var(--shadow-noon);
+}
+
+/* White card on the sky */
+.card {
+  background: var(--surface);
+  border-radius: var(--r-card);
+  box-shadow: var(--shadow-noon);
+}
+
+/* ─── Split-flap cells ───────────────────────── */
+.flap-cell {
+  position: relative;
+  display: inline-block;
+  flex: none;
+  background: var(--flap-cell);
+  border-radius: var(--r-cell);
+  border-top: 1px solid var(--flap-top);
+  border-bottom: 1px solid var(--flap-bottom);
+  color: var(--flap-digit);
+  font-family: var(--numbers);
+  font-variation-settings: "wdth" 62;
+  font-stretch: 62%;
+  font-weight: 800;
+  text-align: center;
+  overflow: hidden;
+  perspective: 160px;
+}
+.flap-cell > .flap-face {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+}
+/* The 1px split line across the middle */
+.flap-cell::after {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 50%;
+  height: 1px;
+  background: var(--flap-bottom);
+  opacity: 0.9;
+  pointer-events: none;
+}
+.flap-leaf {
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 0;
+  height: 50%;
+  overflow: hidden;
+  background: var(--flap-cell);
+  transform-origin: 50% 100%;
+  backface-visibility: hidden;
+  animation: flapFall var(--flap-ms, 40ms) var(--ease-drop) forwards;
+  pointer-events: none;
+}
+.flap-leaf > span {
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 0;
+  display: grid;
+  place-items: center;
+}
+@keyframes flapFall {
+  from { transform: rotateX(0deg); }
+  to { transform: rotateX(-90deg); }
+}
+
+/* ─── Bulbs ───────────────────────────────── */
+.bulb-lit-layer { transition: opacity 0ms; }
+
+/* ─── Animations kept for components that still use them ─── */
 @keyframes fadeUp {
   from { opacity: 0; transform: translateY(12px); }
   to { opacity: 1; transform: translateY(0); }
@@ -360,41 +486,10 @@ img { display: block; max-width: 100%; }
   0% { transform: translateY(-20vh) rotate(0deg); opacity: 1; }
   100% { transform: translateY(110vh) rotate(720deg); opacity: 0; }
 }
-@keyframes flameFlicker {
-  0%, 100% { transform: scale(1) rotate(-2deg); }
-  50% { transform: scale(1.06) rotate(2deg); }
-}
 @keyframes comboPulse {
   0% { transform: scale(1); }
   40% { transform: scale(1.06); }
   100% { transform: scale(1); }
-}
-@keyframes emberFloat {
-  0% { transform: translateY(0) scale(1); opacity: 0.85; }
-  100% { transform: translateY(-22px) scale(0.2); opacity: 0; }
-}
-@keyframes ringRotate {
-  from { transform: translate(-50%, -50%) rotate(0deg); }
-  to { transform: translate(-50%, -50%) rotate(360deg); }
-}
-
-/* ─── Daily feature animations ─────────────────── */
-@keyframes bulbFlash {
-  0%, 100% { opacity: 0.55; transform: scale(0.92); }
-  50% { opacity: 1; transform: scale(1.05); }
-}
-@keyframes spotSway {
-  0% { transform: translateX(-50%) rotate(-12deg); }
-  100% { transform: translateX(-50%) rotate(-4deg); }
-}
-@keyframes spotSwayR {
-  0% { transform: translateX(50%) rotate(12deg); }
-  100% { transform: translateX(50%) rotate(4deg); }
-}
-@keyframes pulseDot {
-  0% { box-shadow: 0 0 0 0 rgba(255,92,57,0.7); }
-  70% { box-shadow: 0 0 0 12px rgba(255,92,57,0); }
-  100% { box-shadow: 0 0 0 0 rgba(255,92,57,0); }
 }
 @keyframes cameraShake {
   0%,100% { transform: translateX(0); }
@@ -402,6 +497,16 @@ img { display: block; max-width: 100%; }
   40% { transform: translateX(4px); }
   60% { transform: translateX(-4px); }
   80% { transform: translateX(4px); }
+}
+/* Bulb flash: opacity only, steps, never more than 3 a second. */
+@keyframes bulbFlash {
+  0%, 49% { opacity: 1; }
+  50%, 100% { opacity: 0; }
+}
+/* Off then on; two iterations = two flashes that end lit. */
+@keyframes bulbBlink {
+  0%, 49% { opacity: 0; }
+  50%, 100% { opacity: 1; }
 }
 
 @media (prefers-reduced-motion: reduce) {
