@@ -26,7 +26,7 @@ Banned: comps
 ## Name problem (Joe must decide)
 The live wordmark says "pricetag", but the domain and product are "guess the price" (guesstheprice.ai). Directions should work for "Guess the Price" and may propose a short mark or nickname.
 
-## Why the current design fails (anti-references: design/refs/current/*)
+## Why the current design fails (anti-references: design/inspiration/refs/current/*)
 It's the default AI "editorial" look:
 - An italic high-contrast serif (Fraunces) used for display, with one accent word in color ("Guess the *price.*").
 - A coral/orange accent (#FF5C39) on warm cream paper (#F7F4EE).

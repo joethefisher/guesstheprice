@@ -1,0 +1,3 @@
+L-4-1.png
+L-4-2.png
+usage: {'input_tokens': 702, 'input_tokens_details': {'image_tokens': 388, 'text_tokens': 314}, 'output_tokens': 9332, 'output_tokens_details': {'image_tokens': 8320, 'text_tokens': 1012}, 'total_tokens': 10034}
