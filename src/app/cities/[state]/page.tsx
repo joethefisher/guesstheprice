@@ -51,7 +51,7 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
   const resolved = resolveState(state);
   if (!resolved) return { title: "State not found | Guess the Price" };
   return {
-    title: `${resolved.name} home prices — guess them | Guess the Price`,
+    title: `${resolved.name} home prices - guess them | Guess the Price`,
     description: `Guess the price of real homes across ${resolved.name}. Cities, neighborhoods, and listings sourced from Realtor.com.`,
     alternates: { canonical: `/cities/${stateSlug(resolved.code)}` },
     openGraph: {

@@ -39,7 +39,7 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
     : "";
 
   return {
-    title: `${identity.city}, ${identity.state} home prices — guess them | Guess the Price`,
+    title: `${identity.city}, ${identity.state} home prices - guess them | Guess the Price`,
     description: `Guess the price of real homes in ${identity.city}, ${identity.state}.${priceCopy} ${stats.listingCount} active listings, sourced from Realtor.com.`,
     alternates: {
       canonical: `/cities/${stateSlug(identity.state)}/${citySlug(identity.city)}`,
