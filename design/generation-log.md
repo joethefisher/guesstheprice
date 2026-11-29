@@ -115,3 +115,75 @@ Logo design, flat, high fidelity. Redesign the reference yard sign as a brand lo
 App icon design, flat, high fidelity, three icons side by side on a flat light grey background. Each is a rounded-square app icon with a matte near-black background (#121416). Each contains a simple house-silhouette sign shape with a chimney, in theater red (#D7263D), outlined with small warm white marquee bulbs (#FFE7A3). The centre of icon 1 is blank. Icon 2 holds a bold white "$". Icon 3 holds a bold white "?". Crisp vector shapes, no blurry glow gradients, no other text.
 
 ```
+
+## B2-a — 2026-11-29 14:11 · model chatgpt-image-latest · n=1 · high
+- Refs: none
+- Outputs: B2-a-1.png 
+- Verdict: (pending)
+
+```
+UI design mockup, flat, high fidelity, of a mobile game home screen with a flat matte near-black background (#0F1012), styled like a theatre stage seen from the audience. The top half is a closed flat crimson (#A3142B) stage curtain with hard-edged darker pleat stripes (#7C0F21) and a scalloped hem. In front of it hangs a flat cream (#FFE7A3) lit sign box on two short rods, with wide heavy black capitals reading "GUESS THE PRICE". Below the curtain, a dark stage lip (#1E2024) with a row of five small half-dome footlights, unlit grey. Under it, a split-flap display row with off-white (#F5F0E1) condensed numerals on dark cells with a horizontal split line, reading "$465,000". At the bottom, a full-width flat amber (#FFB81F) button with black text reading "PLAY THE DAILY". Hard edges, flat fills, no blurry glow gradients, no glass, no drop shadows, no italic type. The top of the screen shows a small house-shaped logo sign with a chimney, outlined in tiny bulbs, reading "GUESS THE PRICE". Portrait phone screen filling the frame, no device bezel, no hands.
+```
+
+## B1-b — 2026-11-29 14:11 · model chatgpt-image-latest · n=1 · high
+- Refs: none
+- Outputs: B1-b-1.png 
+- Verdict: (pending)
+
+```
+UI design mockup, flat, high fidelity, of a mobile game screen with a flat matte near-black background (#101113), styled like a cinema marquee. At the top, a flat cream (#FFF1CC) backlit letterboard sign box with black heavy condensed capitals reading "ATLANTA, GA", with a row of small flat amber (#FFC933) round bulbs along its top edge. Below, an edge-to-edge listing photo of an ordinary two-storey suburban house. Under it, a timetable row reading "4 BEDS", "2.5 BATHS", "1,835 SQFT" in off-white. In the centre, a large split-flap display, off-white (#F4EFE2) condensed bold numerals on dark cells (#1C1E22) with a split line, reading "$412,000". Below, a slider rail with engraved ticks and a solid amber block thumb. At the bottom, a flat amber button with black text reading "LOCK IT IN". Flat fills, no blurry glow gradients, no glass, no shadows. Portrait phone screen filling the frame, no device bezel, no hands.
+```
+
+## B1-a — 2026-11-29 14:11 · model chatgpt-image-latest · n=1 · high
+- Refs: none
+- Outputs: B1-a-1.png 
+- Verdict: (pending)
+
+```
+UI design mockup, flat, high fidelity, of a mobile game home screen with a flat matte near-black background (#101113), styled like a cinema marquee at night. Across the top, a single row of small round amber (#FFC933) light bulbs drawn as flat circles. Below, a flat cream (#FFF1CC) backlit letterboard sign box with a thin dark frame, holding black heavy condensed capital changeable letters reading "NOW SHOWING". Under it, an edge-to-edge listing photo of an ordinary two-storey suburban house with thin cream rules above and below. Under the photo, a split-flap display row with off-white (#F4EFE2) condensed numerals on dark cells (#1C1E22) with a horizontal split line, reading "$465,000". At the bottom, a full-width flat amber button with black text reading "PLAY THE DAILY". Hard edges, flat fills, no blurry glow gradients, no glass, no drop shadows, no italic type. The top of the screen shows a small house-shaped logo sign with a chimney, outlined in tiny bulbs, reading "GUESS THE PRICE". Portrait phone screen filling the frame, no device bezel, no hands.
+```
+
+## B2-b — 2026-11-29 14:11 · model chatgpt-image-latest · n=1 · high
+- Refs: none
+- Outputs: B2-b-1.png 
+- Verdict: (pending)
+
+```
+UI design mockup, flat, high fidelity, of a mobile game screen with a flat matte near-black background (#0F1012), styled like a theatre stage. At the top, a listing photo of an ordinary two-storey suburban house, framed by narrow flat crimson (#A3142B) curtains at both sides and a crimson valance above reading "ATLANTA, GA" in off-white capitals. Below, a dark stage lip with a timetable row reading "4 BEDS", "2.5 BATHS", "1,835 SQFT", and a row of five small half-dome footlights, the second one lit amber (#FFB81F). In the centre, a dark podium block (#1E2024) labelled "YOU" holding a split-flap display with off-white (#F5F0E1) condensed numerals on dark cells, reading "$412,000". Under it, a slider rail with a solid amber block thumb. At the bottom, a flat amber button with black text reading "LOCK IT IN". Flat fills, no blurry glow gradients, no glass, no shadows. Portrait phone screen filling the frame, no device bezel, no hands.
+```
+
+## B2-c — 2026-11-29 14:11 · model chatgpt-image-latest · n=1 · high
+- Refs: none
+- Outputs: B2-c-1.png 
+- Verdict: (pending)
+
+```
+UI design mockup, flat, high fidelity, of a mobile game reveal screen with a flat matte near-black background (#0F1012), styled like a theatre stage. At the top, a row of small round amber (#FFB81F) bulbs drawn as flat circles, all lit, and beneath it a flat cream (#FFE7A3) hanging sign box with wide heavy black capitals reading "CLOSE". Below, a listing photo of an ordinary two-storey suburban house framed by narrow flat crimson (#A3142B) curtains at both sides. Under it, two rows of split-flap cells with off-white (#F5F0E1) condensed numerals on dark cells (#1E2024): a smaller row labelled "YOU" reading "$412,000" and a larger row labelled "SOLD" reading "$465,000" with a flat green (#3DDC84) underline. Beneath, a row of five half-dome footlights, the first two green. At the bottom, a flat amber button with black text reading "NEXT". Hard edges, no blurry glow gradients, no glass, no drop shadows. Portrait phone screen filling the frame, no device bezel, no hands.
+```
+
+## B1-c — 2026-11-29 14:11 · model chatgpt-image-latest · n=1 · high
+- Refs: none
+- Outputs: B1-c-1.png 
+- Verdict: (pending)
+
+```
+UI design mockup, flat, high fidelity, of a mobile game reveal screen with a flat matte near-black background (#101113), styled like a cinema marquee. The whole screen is bordered by a single row of small round amber (#FFC933) bulbs drawn as flat circles, all lit. At the top, a flat cream (#FFF1CC) letterboard sign box with black heavy condensed capitals reading "CLOSE". Below, an edge-to-edge listing photo of an ordinary two-storey suburban house. Under it, two rows of split-flap cells with off-white (#F4EFE2) condensed numerals on dark cells (#1C1E22): a smaller row labelled "YOU" reading "$412,000" and a larger row labelled "SOLD" reading "$465,000" with a flat green (#3DDC84) underline. Beneath, a small green flap row reading "11% UNDER". At the bottom, a flat amber button with black text reading "NEXT". Hard edges, flat fills, no blurry glow gradients, no glass, no drop shadows. Portrait phone screen filling the frame, no device bezel, no hands.
+```
+
+## B2-d — 2026-11-29 14:11 · model chatgpt-image-latest · n=1 · high
+- Refs: L-2-2.png
+
+- Outputs: B2-d-1.png 
+- Verdict: (pending)
+
+```
+## B1-d — 2026-11-29 14:11 · model chatgpt-image-latest · n=1 · high
+- Refs: L-2-2.png
+UI design mockup, flat, high fidelity, brand identity board on a flat matte near-black background (#0F1012), arranged in a clean grid. Top left: the logo, a die-cut house-shaped sign with a chimney (like the reference image) on a thin wire stake: the sign face is flat crimson (#A3142B) with hard-edged vertical pleats like a stage curtain, a row of flat amber (#FFB81F) bulbs along the roof line, "GUESS THE" in heavy condensed cream capitals, and "PRICE" in five split-flap cells beneath it. Top right: a square black app icon showing the crimson house silhouette with a white "?" inside, with three amber footlights below it. Middle: six flat colour swatches in a row, #0F1012, #1E2024, #F5F0E1, #A3142B, #FFB81F, #3DDC84. Bottom left: a type specimen showing "Aa" in a wide heavy sans and "$412,000" in condensed bold numerals. Bottom right: a small crimson curtain swatch with pleats. Flat fills, no blurry glow gradients, no shadows, no glass.
+```
+- Outputs: B1-d-1.png 
+- Verdict: (pending)
+
+```
+UI design mockup, flat, high fidelity, brand identity board on a flat matte near-black background (#101113), arranged in a clean grid. Top left: the logo, a die-cut house-shaped sign with a chimney (like the reference image) on a thin wire stake: a flat near-black sign face with a theater-red (#D7263D) outline, a row of flat amber (#FFC933) bulbs along the roof line, "GUESS THE" in heavy condensed cream capitals, and "PRICE" in five split-flap cells beneath it. Top right: a square black app icon showing the same house silhouette outlined in amber bulbs with a white "?" inside. Middle: six flat colour swatches in a row, #101113, #1C1E22, #F4EFE2, #FFF1CC, #FFC933, #3DDC84. Bottom left: a type specimen showing "Aa" in a heavy condensed sans and "$412,000" in condensed bold numerals. Bottom right: a short row of round bulbs, some lit and some unlit. Flat fills, no blurry glow gradients, no shadows, no glass.
+```

@@ -1,0 +1,2 @@
+B2-c-1.png
+usage: {'input_tokens': 255, 'input_tokens_details': {'image_tokens': 0, 'text_tokens': 255}, 'output_tokens': 6676, 'output_tokens_details': {'image_tokens': 6240, 'text_tokens': 436}, 'total_tokens': 6931}
