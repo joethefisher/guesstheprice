@@ -20,6 +20,7 @@
     "ingest:persist": "tsx scripts/ingest-stage.ts persist",
     "r2:backfill": "tsx scripts/r2-backfill.ts",
     "backfill:list-price": "tsx scripts/backfill-list-price.ts",
+    "backfill:metro": "tsx scripts/backfill-metro.ts",
     "markets:report": "tsx scripts/market-report.ts",
     "test": "vitest",
     "test:run": "vitest run",
