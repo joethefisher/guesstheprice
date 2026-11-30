@@ -1,0 +1,59 @@
+name: CI
+
+# Quality gate for every PR to main (and every push to main):
+# typecheck, lint, unit tests. The job is named `ci` so the required
+# status check in branch protection is simply "ci".
+#
+# No secrets needed: Prisma only needs *a* DATABASE_URL to generate the
+# client; nothing here connects to a database.
+#
+# Deliberately NOT running `next build` here: it prerenders pages against
+# the production database, and Vercel's preview deployment already builds
+# every PR. Running it here would either need prod DB secrets in CI or
+# fail on prerender.
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  ci:
+    name: ci
+    # GitHub-hosted only. Never self-hosted (runner cap on the Mac mini).
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      # Dummy values: postinstall runs `prisma generate`, which only needs
+      # the env vars to exist. Never point these at a real database.
+      DATABASE_URL: postgresql://ci:ci@localhost:5432/ci
+      DIRECT_URL: postgresql://ci:ci@localhost:5432/ci
+      NEXT_TELEMETRY_DISABLED: "1"
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Typecheck
+        run: npx tsc --noEmit
+
+      - name: Lint
+        run: npm run lint
+
+      - name: Unit tests
+        run: npm run test:run
