@@ -1,0 +1,127 @@
+# gtp-live: Open House live game server (specs/multiplayer.md §5). Layout follows voiceracer's
+# worker/wrangler.toml.
+#
+# Top level = LOCAL DEV ONLY (`npm run dev` = wrangler dev on 127.0.0.1:8790, used by the
+# integration test). workers_dev = false and no routes, so a deploy without --env has no public
+# URL. The dev token secret below is refused by any non-dev build (router.ts DEV_TOKEN_SECRET).
+#
+# [env.staging] = gtp-live-staging, Workers FREE plan: SQLite-backed Durable Objects only, alarms,
+# hibernatable WebSockets. NOT PUBLIC by default (workers_dev = false): this account's 100k Worker
+# requests/day are shared with voiceracer production, and a workers.dev URL can't have a WAF rule
+# in front, so anyone could spend them. scripts/staging-test.sh opens
+# gtp-live-staging.kai-lab.workers.dev for one integration run and always closes it (README "Exposure").
+# Deployed with `npx wrangler deploy --env staging`. Secrets (wrangler secret put --env staging):
+#   OPEN_HOUSE_TOKEN_SECRET     HS256 key for join tickets (P1's ticket route signs with it)
+#   OPEN_HOUSE_INTERNAL_SECRET  only once DEALER = "http" (P1)
+#
+# Production (live.guesstheprice.ai) is NOT configured here on purpose: it lands in P2's
+# follow-up behind Joe's DNS + WAF + flag gates (spec §12, README "Exposure").
+name = "gtp-live-dev"
+main = "src/index.ts"
+compatibility_date = "2026-11-01"
+workers_dev = false
+
+[vars]
+BUILD = "dev"
+ALLOWED_ORIGINS = "http://127.0.0.1:*,http://localhost:*"
+OPEN_HOUSE_TOKEN_SECRET = "dev-only-gtp-live-local-secret-not-for-deploy"
+DEALER = "fixture"
+PERSIST_RESULTS = "0"
+ACCEPT_NEW_GAMES = "1"
+# the fuse is wired in dev but never trips during tests
+FUSE_DAILY_BUDGET = "100000000"
+RL_REQ_PER_MIN = "2000"
+RL_JOIN_PER_MIN = "1000"
+RL_SOCKET_GLOBAL_PER_MIN = "5000"
+
+# Workers Rate Limiting bindings (developers.cloudflare.com/workers/runtime-apis/bindings/rate-limit):
+# approximate and per Cloudflare location, so they bound abuse per location; the strict daily
+# cap is the FUSE object. namespace_id is unique per account (voiceracer uses 16xx/26xx/36xx).
+[[ratelimits]]
+name = "RL_REQ_IP"
+namespace_id = "4703"
+simple = { limit = 2000, period = 60 }
+
+[[ratelimits]]
+name = "RL_JOIN_IP"
+namespace_id = "4701"
+simple = { limit = 1000, period = 60 }
+
+[[ratelimits]]
+name = "RL_SOCKET_GLOBAL"
+namespace_id = "4702"
+simple = { limit = 5000, period = 60 }
+
+[[durable_objects.bindings]]
+name = "OPEN_HOUSE"
+class_name = "OpenHouseServer"
+
+[[durable_objects.bindings]]
+name = "FUSE"
+class_name = "Fuse"
+
+# Free plan: only SQLite-backed Durable Object classes can be created
+# (developers.cloudflare.com/durable-objects/platform/pricing, "Workers Free plan").
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["OpenHouseServer", "Fuse"]
+
+# ---------------------------------------------------------------------------------------------
+# STAGING (gtp-live-staging). Free plan. Bindings and vars do not inherit from the top level, so
+# each is declared again here.
+[env.staging]
+name = "gtp-live-staging"
+# off by default; scripts/staging-test.sh turns it on for one run (a temporary config) and off again
+workers_dev = false
+preview_urls = false
+
+[env.staging.vars]
+BUILD = "staging"
+# this Vercel team's preview deployment URLs (`*` = one hyphen-free fragment, router.ts) + a local
+# Next dev server pointed at staging. Defense in depth only: the signed ticket is the real gate.
+ALLOWED_ORIGINS = "https://pricetag-*-foralice.vercel.app,http://localhost:*,http://127.0.0.1:*"
+# FixtureDealer until P1 ships the internal deal/results endpoints; then DEALER = "http",
+# DEAL_URL = the preview deployment, and the INTERNAL secret + VERCEL_BYPASS secrets.
+DEALER = "fixture"
+# spec §9.8: staging never writes results to the shared prod DB
+PERSIST_RESULTS = "0"
+ACCEPT_NEW_GAMES = "1"
+# Daily fuse in units (fuse.ts): 5,000 of the account's 100,000/day free allowance, because
+# voiceracer staging (5,000) and production (20,000) share the same account. Soft trip at 80 %
+# (4,000) refuses new open houses; 100 % refuses every new socket. Measured (README "Free plan"):
+# a 6-player 10-round game ≈ 140 units, so ≈ 28 such games a day before the soft trip.
+FUSE_DAILY_BUDGET = "5000"
+# one address may spend 20 % of it (1,000 units ≈ 400-500 socket opens) a day (fuse.ts)
+FUSE_IP_DAILY_SHARE = "0.2"
+# every request, health and 404s included, per IP a minute, checked before anything else
+RL_REQ_PER_MIN = "60"
+RL_JOIN_PER_MIN = "30"
+RL_SOCKET_GLOBAL_PER_MIN = "600"
+
+[[env.staging.ratelimits]]
+name = "RL_REQ_IP"
+namespace_id = "5703"
+simple = { limit = 60, period = 60 }
+
+[[env.staging.ratelimits]]
+name = "RL_JOIN_IP"
+namespace_id = "5701"
+simple = { limit = 30, period = 60 }
+
+[[env.staging.ratelimits]]
+name = "RL_SOCKET_GLOBAL"
+namespace_id = "5702"
+simple = { limit = 600, period = 60 }
+
+[[env.staging.durable_objects.bindings]]
+name = "OPEN_HOUSE"
+class_name = "OpenHouseServer"
+
+[[env.staging.durable_objects.bindings]]
+name = "FUSE"
+class_name = "Fuse"
+
+# Kill switch without a redeploy (killswitch.ts): key `accept_new_games` = "0".
+[[env.staging.kv_namespaces]]
+binding = "LIVE_FLAGS"
+id = "29beb49d6cce4c748de0502ebb32204b"

@@ -1,0 +1,1802 @@
+[
+ {
+  "listing": {
+   "id": "fxl_bfab1f6404070f8a",
+   "neighborhood": "Sellwood",
+   "city": "Portland",
+   "state": "OR",
+   "beds": 1,
+   "baths": 1,
+   "sqft": 3657,
+   "lotSqft": 8475,
+   "yearBuilt": 2001,
+   "yearSold": 2022,
+   "homeType": "Bungalow",
+   "photos": [
+    {
+     "url": "https://fixtures.invalid/photos/a8bef415b916/0.jpg",
+     "caption": null,
+     "thumbnailUrl": null
+    },
+    {
+     "url": "https://fixtures.invalid/photos/17ceef7d9514/1.jpg",
+     "caption": null,
+     "thumbnailUrl": null
+    },
+    {
+     "url": "https://fixtures.invalid/photos/c7f619699b3b/2.jpg",
+     "caption": null,
+     "thumbnailUrl": null
+    }
+   ],
+   "map": {
+    "centroid": {
+     "lat": 45.595000000000006,
+     "lng": -122.685
+    },
+    "zoom": 14
+   }
+  },
+  "answer": 2831352,
+  "streetAddress": "4880 Mock Ave",
+  "exact": {
+   "lat": 45.595141,
+   "lng": -122.68334
+  }
+ },
+ {
+  "listing": {
+   "id": "fxl_2aa7b8475bf35399",
+   "neighborhood": "Lincoln Square",
+   "city": "Chicago",
+   "state": "IL",
+   "beds": 3,
+   "baths": 2.5,
+   "sqft": 1982,
+   "lotSqft": 6689,
+   "yearBuilt": 1908,
+   "yearSold": null,
+   "homeType": "Bungalow",
+   "photos": [
+    {
+     "url": "https://fixtures.invalid/photos/95152b2d1fc7/0.jpg",
+     "caption": null,
+     "thumbnailUrl": null
+    },
+    {
+     "url": "https://fixtures.invalid/photos/c712a5b1e990/1.jpg",
+     "caption": null,
+     "thumbnailUrl": null
+    },
+    {
+     "url": "https://fixtures.invalid/photos/cae0db3bf87a/2.jpg",
+     "caption": null,
+     "thumbnailUrl": null
+    }
+   ],
+   "map": {
+    "centroid": {
+     "lat": 41.925000000000004,
+     "lng": -87.545
+    },
+    "zoom": 14
+   }
+  },
+  "answer": 2720304,
+  "streetAddress": "3131 Sample St",
+  "exact": {
+   "lat": 41.920547,
+   "lng": -87.542416
+  }
+ },
+ {
+  "listing": {
+   "id": "fxl_a8027a7c3598db78",
+   "neighborhood": "Sellwood",
+   "city": "Portland",
+   "state": "OR",
+   "beds": 5,
+   "baths": 4.5,
+   "sqft": 2562,
+   "lotSqft": null,
+   "yearBuilt": 1911,
+   "yearSold": 1996,
+   "homeType": "Condo",
+   "photos": [
+    {
+     "url": "https://fixtures.invalid/photos/7b8ac3d1b42e/0.jpg",
+     "caption": null,
+     "thumbnailUrl": null
+    },
+    {
+     "url": "https://fixtures.invalid/photos/c9561f8a8bf6/1.jpg",
+     "caption": null,
+     "thumbnailUrl": null
+    },
+    {
+     "url": "https://fixtures.invalid/photos/3ff63739313c/2.jpg",
+     "caption": null,
+     "thumbnailUrl": null
+    }
+   ],
+   "map": {
+    "centroid": {
+     "lat": 45.605000000000004,
+     "lng": -122.765
+    },
+    "zoom": 14
+   }
+  },
+  "answer": 884926,
+  "streetAddress": "6708 Fixture Ave",
+  "exact": {
+   "lat": 45.601326,
+   "lng": -122.767057
+  }
+ },
+ {
+  "listing": {
+   "id": "fxl_2bcef49837eed32d",
+   "neighborhood": "Logan Square",
+   "city": "Chicago",
+   "state": "IL",
+   "beds": 5,
+   "baths": 4,
+   "sqft": 1499,
+   "lotSqft": 7409,
+   "yearBuilt": 1936,
+   "yearSold": 2000,
+   "homeType": "Single Family",
+   "photos": [
+    {
+     "url": "https://fixtures.invalid/photos/75c5e3e5d615/0.jpg",
+     "caption": null,
+     "thumbnailUrl": null
+    },
+    {
+     "url": "https://fixtures.invalid/photos/1a19b970e11e/1.jpg",
+     "caption": null,
+     "thumbnailUrl": null
+    },
+    {
+     "url": "https://fixtures.invalid/photos/721ff5fe6a6b/2.jpg",
+     "caption": null,
+     "thumbnailUrl": null
+    }
+   ],
+   "map": {
+    "centroid": {
+     "lat": 41.915,
+     "lng": -87.715
+    },
+    "zoom": 14
+   }
+  },
+  "answer": 1755141,
+  "streetAddress": "5391 Fixture Way",
+  "exact": {
+   "lat": 41.913142,
+   "lng": -87.716765
+  }
+ },
+ {
+  "listing": {
+   "id": "fxl_04d54faf2a324e04",
+   "neighborhood": "Mueller",
+   "city": "Austin",
+   "state": "TX",
+   "beds": 4,
+   "baths": 3,
+   "sqft": 3153,
+   "lotSqft": 8466,
+   "yearBuilt": 1986,
+   "yearSold": 2017,
+   "homeType": "Condo",
+   "photos": [
+    {
+     "url": "https://fixtures.invalid/photos/e6135f5521b1/0.jpg",
+     "caption": null,
+     "thumbnailUrl": null
+    },
+    {
+     "url": "https://fixtures.invalid/photos/5d8258f8c875/1.jpg",
+     "caption": null,
+     "thumbnailUrl": null
+    },
+    {
+     "url": "https://fixtures.invalid/photos/082b53d4bb16/2.jpg",
+     "caption": null,
+     "thumbnailUrl": null
+    }
+   ],
+   "map": {
+    "centroid": {
+     "lat": 30.325,
+     "lng": -97.715
+    },
+    "zoom": 14
+   }
+  },
+  "answer": 413171,
+  "streetAddress": "3707 Test St",
+  "exact": {
+   "lat": 30.328478,
+   "lng": -97.710779
+  }
+ },
+ {
+  "listing": {
+   "id": "fxl_44539a08c19dcc00",
+   "neighborhood": "Boylan Heights",
+   "city": "Raleigh",
+   "state": "NC",
+   "beds": 4,
+   "baths": 3,
+   "sqft": 3114,
+   "lotSqft": null,
+   "yearBuilt": 1939,
+   "yearSold": 2014,
+   "homeType": "Bungalow",
+   "photos": [
+    {
+     "url": "https://fixtures.invalid/photos/7861ed8e187d/0.jpg",
+     "caption": null,
+     "thumbnailUrl": null
+    },
+    {
+     "url": "https://fixtures.invalid/photos/65bf14bbb189/1.jpg",
+     "caption": null,
+     "thumbnailUrl": null
+    },
+    {
+     "url": "https://fixtures.invalid/photos/498e1622ddff/2.jpg",
+     "caption": null,
+     "thumbnailUrl": null
+    }
+   ],
+   "map": {
+    "centroid": {
+     "lat": 35.775000000000006,
+     "lng": -78.605
+    },
+    "zoom": 14
+   }
+  },
+  "answer": 454924,
+  "streetAddress": "1090 Demo Ln",
+  "exact": {
+   "lat": 35.77143,
+   "lng": -78.60209
+  }
+ },
+ {
+  "listing": {
+   "id": "fxl_6cf3d08ff9d3cf3a",
+   "neighborhood": "Encanto",
+   "city": "Phoenix",
+   "state": "AZ",
+   "beds": 3,
+   "baths": 2,
+   "sqft": 2586,
+   "lotSqft": 5338,
+   "yearBuilt": 1906,
+   "yearSold": null,
+   "homeType": "Condo",
+   "photos": [
+    {
+     "url": "https://fixtures.invalid/photos/294304ca7dd8/0.jpg",
+     "caption": null,
+     "thumbnailUrl": null
+    },
+    {
+     "url": "https://fixtures.invalid/photos/5171a30d5453/1.jpg",
+     "caption": null,
+     "thumbnailUrl": null
+    },
+    {
+     "url": "https://fixtures.invalid/photos/ac88bd8fac85/2.jpg",
+     "caption": null,
+     "thumbnailUrl": null
+    }
+   ],
+   "map": {
+    "centroid": {
+     "lat": 33.435,
+     "lng": -112.14500000000001
+    },
+    "zoom": 14
+   }
+  },
+  "answer": 2224038,
+  "streetAddress": "3436 Mock Way",
+  "exact": {
+   "lat": 33.438325,
+   "lng": -112.143587
+  }
+ },
+ {
+  "listing": {
+   "id": "fxl_334b2ee342ee0bd1",
+   "neighborhood": "Germantown",
+   "city": "Nashville",
+   "state": "TN",
+   "beds": 2,
+   "baths": 1.5,
+   "sqft": 995,
+   "lotSqft": null,
+   "yearBuilt": 2021,
+   "yearSold": 2013,
+   "homeType": "Condo",
+   "photos": [
+    {
+     "url": "https://fixtures.invalid/photos/5d4add8faa71/0.jpg",
+     "caption": null,
+     "thumbnailUrl": null
+    },
+    {
+     "url": "https://fixtures.invalid/photos/d500337d7c78/1.jpg",
+     "caption": null,
+     "thumbnailUrl": null
+    },
+    {
+     "url": "https://fixtures.invalid/photos/5d5757a55068/2.jpg",
+     "caption": null,
+     "thumbnailUrl": null
+    }
+   ],
+   "map": {
+    "centroid": {
+     "lat": 36.255,
+     "lng": -86.745
+    },
+    "zoom": 14
+   }
+  },
+  "answer": 2523357,
+  "streetAddress": "8287 Sample Way",
+  "exact": {
+   "lat": 36.252112,
+   "lng": -86.741801
+  }
+ },
+ {
+  "listing": {
+   "id": "fxl_1312633fcf42d60e",
+   "neighborhood": "Germantown",
+   "city": "Nashville",
+   "state": "TN",
+   "beds": 4,
+   "baths": 3.5,
+   "sqft": 1818,
+   "lotSqft": 5181,
+   "yearBuilt": 1974,
+   "yearSold": 2003,
+   "homeType": "Bungalow",
+   "photos": [
+    {
+     "url": "https://fixtures.invalid/photos/caaa8600e13d/0.jpg",
+     "caption": null,
+     "thumbnailUrl": null
+    },
+    {
+     "url": "https://fixtures.invalid/photos/a84e4c8f08a8/1.jpg",
+     "caption": null,
+     "thumbnailUrl": null
+    },
+    {
+     "url": "https://fixtures.invalid/photos/94f810f74646/2.jpg",
+     "caption": null,
+     "thumbnailUrl": null
+    }
+   ],
+   "map": {
+    "centroid": {
+     "lat": 36.205000000000005,
+     "lng": -86.745
+    },
+    "zoom": 14
+   }
+  },
+  "answer": 1760388,
+  "streetAddress": "2320 Fixture Way",
+  "exact": {
+   "lat": 36.207494,
+   "lng": -86.74885
+  }
+ },
+ {
+  "listing": {
+   "id": "fxl_aa35756fc0fa0777",
+   "neighborhood": "Sellwood",
+   "city": "Portland",
+   "state": "OR",
+   "beds": 2,
+   "baths": 1.5,
+   "sqft": 2255,
+   "lotSqft": 8735,
+   "yearBuilt": 1917,
+   "yearSold": 2013,
+   "homeType": "Townhouse",
+   "photos": [
+    {
+     "url": "https://fixtures.invalid/photos/6cb5b2bb29fb/0.jpg",
+     "caption": null,
+     "thumbnailUrl": null
+    },
+    {
+     "url": "https://fixtures.invalid/photos/1ee6b5415ccb/1.jpg",
+     "caption": null,
+     "thumbnailUrl": null
+    },
+    {
+     "url": "https://fixtures.invalid/photos/26b64b895530/2.jpg",
+     "caption": null,
+     "thumbnailUrl": null
+    }
+   ],
+   "map": {
+    "centroid": {
+     "lat": 45.505,
+     "lng": -122.58500000000001
+    },
+    "zoom": 14
+   }
+  },
+  "answer": 1533760,
+  "streetAddress": "574 Mock Ave",
+  "exact": {
+   "lat": 45.502306,
+   "lng": -122.588446
+  }
+ },
+ {
+  "listing": {
+   "id": "fxl_358d6f0bdf1a91fd",
+   "neighborhood": "Wash Park",
+   "city": "Denver",
+   "state": "CO",
+   "beds": 3,
+   "baths": 2,
+   "sqft": 3512,
+   "lotSqft": null,
+   "yearBuilt": 1970,
+   "yearSold": 2007,
+   "homeType": "Bungalow",
+   "photos": [
+    {
+     "url": "https://fixtures.invalid/photos/54bfbb80b6b8/0.jpg",
+     "caption": null,
+     "thumbnailUrl": null
+    },
+    {
+     "url": "https://fixtures.invalid/photos/7f616c5365ac/1.jpg",
+     "caption": null,
+     "thumbnailUrl": null
+    },
+    {
+     "url": "https://fixtures.invalid/photos/b6aa9c9e5749/2.jpg",
+     "caption": null,
+     "thumbnailUrl": null
+    }
+   ],
+   "map": {
+    "centroid": {
+     "lat": 39.775000000000006,
+     "lng": -104.985
+    },
+    "zoom": 14
+   }
+  },
+  "answer": 2709507,
+  "streetAddress": "4177 Fixture Way",
+  "exact": {
+   "lat": 39.772895,
+   "lng": -104.988444
+  }
+ },
+ {
+  "listing": {
+   "id": "fxl_4821673f069aa297",
+   "neighborhood": "Highlands",
+   "city": "Denver",
+   "state": "CO",
+   "beds": 4,
+   "baths": 3.5,
+   "sqft": 2709,
+   "lotSqft": 8351,
+   "yearBuilt": 1909,
+   "yearSold": 2004,
+   "homeType": "Single Family",
+   "photos": [
+    {
+     "url": "https://fixtures.invalid/photos/1dd70f0d997b/0.jpg",
+     "caption": null,
+     "thumbnailUrl": null
+    },
+    {
+     "url": "https://fixtures.invalid/photos/64670d364d4e/1.jpg",
+     "caption": null,
+     "thumbnailUrl": null
+    },
+    {
+     "url": "https://fixtures.invalid/photos/6557685b8873/2.jpg",
+     "caption": null,
+     "thumbnailUrl": null
+    }
+   ],
+   "map": {
+    "centroid": {
+     "lat": 39.695,
+     "lng": -104.97500000000001
+    },
+    "zoom": 14
+   }
+  },
+  "answer": 2584225,
+  "streetAddress": "1519 Mock Ave",
+  "exact": {
+   "lat": 39.693311,
+   "lng": -104.974021
+  }
+ },
+ {
+  "listing": {
+   "id": "fxl_ed7d8f5c62baf113",
+   "neighborhood": "Five Points",
+   "city": "Raleigh",
+   "state": "NC",
+   "beds": 2,
+   "baths": 1,
+   "sqft": 2910,
+   "lotSqft": 6241,
+   "yearBuilt": 1926,
+   "yearSold": 2018,
+   "homeType": "Condo",
+   "photos": [
+    {
+     "url": "https://fixtures.invalid/photos/f86b6c40b43a/0.jpg",
+     "caption": null,
+     "thumbnailUrl": null
+    },
+    {
+     "url": "https://fixtures.invalid/photos/92796229c864/1.jpg",
+     "caption": null,
+     "thumbnailUrl": null
+    },
+    {
+     "url": "https://fixtures.invalid/photos/db2b9b68cdcd/2.jpg",
+     "caption": null,
+     "thumbnailUrl": null
+    }
+   ],
+   "map": {
+    "centroid": {
+     "lat": 35.705000000000005,
+     "lng": -78.575
+    },
+    "zoom": 14
+   }
+  },
+  "answer": 2387108,
+  "streetAddress": "184 Fixture Ln",
+  "exact": {
+   "lat": 35.703631,
+   "lng": -78.579229
+  }
+ },
+ {
+  "listing": {
+   "id": "fxl_c51b8d365e388fdc",
+   "neighborhood": "East Nashville",
+   "city": "Nashville",
+   "state": "TN",
+   "beds": 5,
+   "baths": 4.5,
+   "sqft": 3423,
+   "lotSqft": 12069,
+   "yearBuilt": 1948,
+   "yearSold": null,
+   "homeType": "Condo",
+   "photos": [
+    {
+     "url": "https://fixtures.invalid/photos/7d6ee2018bcb/0.jpg",
+     "caption": null,
+     "thumbnailUrl": null
+    },
+    {
+     "url": "https://fixtures.invalid/photos/a99dc4f41103/1.jpg",
+     "caption": null,
+     "thumbnailUrl": null
+    },
+    {
+     "url": "https://fixtures.invalid/photos/cd2bb9137aab/2.jpg",
+     "caption": null,
+     "thumbnailUrl": null
+    }
+   ],
+   "map": {
+    "centroid": {
+     "lat": 36.215,
+     "lng": -86.735
+    },
+    "zoom": 14
+   }
+  },
+  "answer": 2613619,
+  "streetAddress": "2297 Example Way",
+  "exact": {
+   "lat": 36.214585,
+   "lng": -86.732921
+  }
+ },
+ {
+  "listing": {
+   "id": "fxl_867ea2e8bcbaf6c1",
+   "neighborhood": "Oakwood",
+   "city": "Raleigh",
+   "state": "NC",
+   "beds": 5,
+   "baths": 4,
+   "sqft": 2044,
+   "lotSqft": 5471,
+   "yearBuilt": 1968,
+   "yearSold": null,
+   "homeType": "Condo",
+   "photos": [
+    {
+     "url": "https://fixtures.invalid/photos/0779bf2b7eb9/0.jpg",
+     "caption": null,
+     "thumbnailUrl": null
+    },
+    {
+     "url": "https://fixtures.invalid/photos/a4c8fd66bcb8/1.jpg",
+     "caption": null,
+     "thumbnailUrl": null
+    },
+    {
+     "url": "https://fixtures.invalid/photos/f5b4b0632c9d/2.jpg",
+     "caption": null,
+     "thumbnailUrl": null
+    }
+   ],
+   "map": {
+    "centroid": {
+     "lat": 35.695,
+     "lng": -78.58500000000001
+    },
+    "zoom": 14
+   }
+  },
+  "answer": 2058027,
+  "streetAddress": "910 Example Ln",
+  "exact": {
+   "lat": 35.692496,
+   "lng": -78.582646
+  }
+ },
+ {
+  "listing": {
+   "id": "fxl_4d6859e320fc03da",
+   "neighborhood": "Arcadia",
+   "city": "Phoenix",
+   "state": "AZ",
+   "beds": 1,
+   "baths": 1,
+   "sqft": 3440,
+   "lotSqft": null,
+   "yearBuilt": 1942,
+   "yearSold": 2018,
+   "homeType": "Single Family",
+   "photos": [
+    {
+     "url": "https://fixtures.invalid/photos/184f6ee6aadf/0.jpg",
+     "caption": null,
+     "thumbnailUrl": null
+    },
+    {
+     "url": "https://fixtures.invalid/photos/1c2253edc380/1.jpg",
+     "caption": null,
+     "thumbnailUrl": null
+    },
+    {
+     "url": "https://fixtures.invalid/photos/26e37871a0dc/2.jpg",
+     "caption": null,
+     "thumbnailUrl": null
+    }
+   ],
+   "map": {
+    "centroid": {
+     "lat": 33.415,
+     "lng": -112.105
+    },
+    "zoom": 14
+   }
+  },
+  "answer": 897621,
+  "streetAddress": "6419 Fixture Ln",
+  "exact": {
+   "lat": 33.410328,
+   "lng": -112.104995
+  }
+ },
+ {
+  "listing": {
+   "id": "fxl_cbc773ccc9ac5bb1",
+   "neighborhood": "Logan Square",
+   "city": "Chicago",
+   "state": "IL",
+   "beds": 4,
+   "baths": 3,
+   "sqft": 3125,
+   "lotSqft": null,
+   "yearBuilt": 2019,
+   "yearSold": 2020,
+   "homeType": "Single Family",
+   "photos": [
+    {
+     "url": "https://fixtures.invalid/photos/511c908b205e/0.jpg",
+     "caption": null,
+     "thumbnailUrl": null
+    },
+    {
+     "url": "https://fixtures.invalid/photos/03daa18808c3/1.jpg",
+     "caption": null,
+     "thumbnailUrl": null
+    },
+    {
+     "url": "https://fixtures.invalid/photos/5bd1a2e43b97/2.jpg",
+     "caption": null,
+     "thumbnailUrl": null
+    }
+   ],
+   "map": {
+    "centroid": {
+     "lat": 41.875,
+     "lng": -87.705
+    },
+    "zoom": 14
+   }
+  },
+  "answer": 1168121,
+  "streetAddress": "3522 Example Ln",
+  "exact": {
+   "lat": 41.871623,
+   "lng": -87.705436
+  }
+ },
+ {
+  "listing": {
+   "id": "fxl_74b3c7139f02b5f1",
+   "neighborhood": "Ybor",
+   "city": "Tampa",
+   "state": "FL",
+   "beds": 4,
+   "baths": 3,
+   "sqft": 2436,
+   "lotSqft": 8293,
+   "yearBuilt": 1937,
+   "yearSold": 2011,
+   "homeType": "Single Family",
+   "photos": [
+    {
+     "url": "https://fixtures.invalid/photos/a5e499735f0d/0.jpg",
+     "caption": null,
+     "thumbnailUrl": null
+    },
+    {
+     "url": "https://fixtures.invalid/photos/4dcadfb366d2/1.jpg",
+     "caption": null,
+     "thumbnailUrl": null
+    },
+    {
+     "url": "https://fixtures.invalid/photos/ed2871a3348a/2.jpg",
+     "caption": null,
+     "thumbnailUrl": null
+    }
+   ],
+   "map": {
+    "centroid": {
+     "lat": 28.035,
+     "lng": -82.375
+    },
+    "zoom": 14
+   }
+  },
+  "answer": 2365082,
+  "streetAddress": "3774 Sample St",
+  "exact": {
+   "lat": 28.034858,
+   "lng": -82.378678
+  }
+ },
+ {
+  "listing": {
+   "id": "fxl_a8a7a1ccabcbb474",
+   "neighborhood": "Boylan Heights",
+   "city": "Raleigh",
+   "state": "NC",
+   "beds": 4,
+   "baths": 3.5,
+   "sqft": 2168,
+   "lotSqft": 6682,
+   "yearBuilt": 1948,
+   "yearSold": 2001,
+   "homeType": "Townhouse",
+   "photos": [
+    {
+     "url": "https://fixtures.invalid/photos/fddd5e0ba10f/0.jpg",
+     "caption": null,
+     "thumbnailUrl": null
+    },
+    {
+     "url": "https://fixtures.invalid/photos/24578b924904/1.jpg",
+     "caption": null,
+     "thumbnailUrl": null
+    },
+    {
+     "url": "https://fixtures.invalid/photos/1043cf4f1f04/2.jpg",
+     "caption": null,
+     "thumbnailUrl": null
+    }
+   ],
+   "map": {
+    "centroid": {
+     "lat": 35.785000000000004,
+     "lng": -78.685
+    },
+    "zoom": 14
+   }
+  },
+  "answer": 2241028,
+  "streetAddress": "3935 Sample Ln",
+  "exact": {
+   "lat": 35.785356,
+   "lng": -78.689796
+  }
+ },
+ {
+  "listing": {
+   "id": "fxl_c38deae8c1f02a56",
+   "neighborhood": "Alberta",
+   "city": "Portland",
+   "state": "OR",
+   "beds": 1,
+   "baths": 1,
+   "sqft": 3397,
+   "lotSqft": 8497,
+   "yearBuilt": 2022,
+   "yearSold": 2022,
+   "homeType": "Bungalow",
+   "photos": [
+    {
+     "url": "https://fixtures.invalid/photos/db3d512e71b1/0.jpg",
+     "caption": null,
+     "thumbnailUrl": null
+    },
+    {
+     "url": "https://fixtures.invalid/photos/e0df34921824/1.jpg",
+     "caption": null,
+     "thumbnailUrl": null
+    },
+    {
+     "url": "https://fixtures.invalid/photos/c73f2298a2fc/2.jpg",
+     "caption": null,
+     "thumbnailUrl": null
+    }
+   ],
+   "map": {
+    "centroid": {
+     "lat": 45.475,
+     "lng": -122.64500000000001
+    },
+    "zoom": 14
+   }
+  },
+  "answer": 2796634,
+  "streetAddress": "253 Fixture Ln",
+  "exact": {
+   "lat": 45.477981,
+   "lng": -122.646238
+  }
+ },
+ {
+  "listing": {
+   "id": "fxl_bbb6b521f701d4df",
+   "neighborhood": "Five Points",
+   "city": "Denver",
+   "state": "CO",
+   "beds": 5,
+   "baths": 4,
+   "sqft": 3103,
+   "lotSqft": null,
+   "yearBuilt": 1992,
+   "yearSold": 1997,
+   "homeType": "Condo",
+   "photos": [
+    {
+     "url": "https://fixtures.invalid/photos/7c1d36099379/0.jpg",
+     "caption": null,
+     "thumbnailUrl": null
+    },
+    {
+     "url": "https://fixtures.invalid/photos/b7195d2fd6ff/1.jpg",
+     "caption": null,
+     "thumbnailUrl": null
+    },
+    {
+     "url": "https://fixtures.invalid/photos/a64a51b977db/2.jpg",
+     "caption": null,
+     "thumbnailUrl": null
+    }
+   ],
+   "map": {
+    "centroid": {
+     "lat": 39.685,
+     "lng": -104.955
+    },
+    "zoom": 14
+   }
+  },
+  "answer": 1654773,
+  "streetAddress": "2663 Sample Ave",
+  "exact": {
+   "lat": 39.681217,
+   "lng": -104.952522
+  }
+ },
+ {
+  "listing": {
+   "id": "fxl_78dfa8ee1499477c",
+   "neighborhood": "Pearl",
+   "city": "Portland",
+   "state": "OR",
+   "beds": 5,
+   "baths": 4.5,
+   "sqft": 2871,
+   "lotSqft": 9438,
+   "yearBuilt": 1908,
+   "yearSold": 2017,
+   "homeType": "Condo",
+   "photos": [
+    {
+     "url": "https://fixtures.invalid/photos/1090a31bf91b/0.jpg",
+     "caption": null,
+     "thumbnailUrl": null
+    },
+    {
+     "url": "https://fixtures.invalid/photos/820e27cd350c/1.jpg",
+     "caption": null,
+     "thumbnailUrl": null
+    },
+    {
+     "url": "https://fixtures.invalid/photos/15ed92d071f1/2.jpg",
+     "caption": null,
+     "thumbnailUrl": null
+    }
+   ],
+   "map": {
+    "centroid": {
+     "lat": 45.535000000000004,
+     "lng": -122.625
+    },
+    "zoom": 14
+   }
+  },
+  "answer": 677481,
+  "streetAddress": "3226 Fixture Ln",
+  "exact": {
+   "lat": 45.53466,
+   "lng": -122.622595
+  }
+ },
+ {
+  "listing": {
+   "id": "fxl_fc8038910264f7ba",
+   "neighborhood": "Mueller",
+   "city": "Austin",
+   "state": "TX",
+   "beds": 1,
+   "baths": 1,
+   "sqft": 1749,
+   "lotSqft": 7228,
+   "yearBuilt": 1980,
+   "yearSold": 2001,
+   "homeType": "Townhouse",
+   "photos": [
+    {
+     "url": "https://fixtures.invalid/photos/990395bb5cbb/0.jpg",
+     "caption": null,
+     "thumbnailUrl": null
+    },
+    {
+     "url": "https://fixtures.invalid/photos/82cbd98855a0/1.jpg",
+     "caption": null,
+     "thumbnailUrl": null
+    },
+    {
+     "url": "https://fixtures.invalid/photos/4bceec4a0588/2.jpg",
+     "caption": null,
+     "thumbnailUrl": null
+    }
+   ],
+   "map": {
+    "centroid": {
+     "lat": 30.294999999999998,
+     "lng": -97.795
+    },
+    "zoom": 14
+   }
+  },
+  "answer": 2057197,
+  "streetAddress": "503 Example Ave",
+  "exact": {
+   "lat": 30.291363,
+   "lng": -97.797097
+  }
+ },
+ {
+  "listing": {
+   "id": "fxl_3471c4a071eb8662",
+   "neighborhood": "Encanto",
+   "city": "Phoenix",
+   "state": "AZ",
+   "beds": 2,
+   "baths": 1,
+   "sqft": 3209,
+   "lotSqft": 11133,
+   "yearBuilt": 1910,
+   "yearSold": 2017,
+   "homeType": "Townhouse",
+   "photos": [
+    {
+     "url": "https://fixtures.invalid/photos/e8db7a5a8c87/0.jpg",
+     "caption": null,
+     "thumbnailUrl": null
+    },
+    {
+     "url": "https://fixtures.invalid/photos/47f00fafc9f6/1.jpg",
+     "caption": null,
+     "thumbnailUrl": null
+    },
+    {
+     "url": "https://fixtures.invalid/photos/c23bfd8975e6/2.jpg",
+     "caption": null,
+     "thumbnailUrl": null
+    }
+   ],
+   "map": {
+    "centroid": {
+     "lat": 33.365,
+     "lng": -111.97500000000001
+    },
+    "zoom": 14
+   }
+  },
+  "answer": 349576,
+  "streetAddress": "1961 Example Ave",
+  "exact": {
+   "lat": 33.365817,
+   "lng": -111.970115
+  }
+ },
+ {
+  "listing": {
+   "id": "fxl_e497e90efab6567e",
+   "neighborhood": "Highlands",
+   "city": "Denver",
+   "state": "CO",
+   "beds": 1,
+   "baths": 1,
+   "sqft": 906,
+   "lotSqft": null,
+   "yearBuilt": 1949,
+   "yearSold": 2021,
+   "homeType": "Condo",
+   "photos": [
+    {
+     "url": "https://fixtures.invalid/photos/8a42a106607e/0.jpg",
+     "caption": null,
+     "thumbnailUrl": null
+    },
+    {
+     "url": "https://fixtures.invalid/photos/9580aa8a44a2/1.jpg",
+     "caption": null,
+     "thumbnailUrl": null
+    },
+    {
+     "url": "https://fixtures.invalid/photos/83987fd489e9/2.jpg",
+     "caption": null,
+     "thumbnailUrl": null
+    }
+   ],
+   "map": {
+    "centroid": {
+     "lat": 39.755,
+     "lng": -104.915
+    },
+    "zoom": 14
+   }
+  },
+  "answer": 383193,
+  "streetAddress": "7672 Sample St",
+  "exact": {
+   "lat": 39.756321,
+   "lng": -104.912797
+  }
+ },
+ {
+  "listing": {
+   "id": "fxl_c45a55adbb2885be",
+   "neighborhood": "Bridgeport",
+   "city": "Chicago",
+   "state": "IL",
+   "beds": 2,
+   "baths": 1.5,
+   "sqft": 1294,
+   "lotSqft": 3664,
+   "yearBuilt": 1993,
+   "yearSold": null,
+   "homeType": "Condo",
+   "photos": [
+    {
+     "url": "https://fixtures.invalid/photos/9fdca08224e0/0.jpg",
+     "caption": null,
+     "thumbnailUrl": null
+    },
+    {
+     "url": "https://fixtures.invalid/photos/a53ba1bce9c3/1.jpg",
+     "caption": null,
+     "thumbnailUrl": null
+    },
+    {
+     "url": "https://fixtures.invalid/photos/f8467d1dce0f/2.jpg",
+     "caption": null,
+     "thumbnailUrl": null
+    }
+   ],
+   "map": {
+    "centroid": {
+     "lat": 41.855000000000004,
+     "lng": -87.655
+    },
+    "zoom": 14
+   }
+  },
+  "answer": 723590,
+  "streetAddress": "4197 Demo Ln",
+  "exact": {
+   "lat": 41.859595,
+   "lng": -87.652295
+  }
+ },
+ {
+  "listing": {
+   "id": "fxl_a4b9a7a95e661c4a",
+   "neighborhood": "Logan Square",
+   "city": "Chicago",
+   "state": "IL",
+   "beds": 5,
+   "baths": 4,
+   "sqft": 2652,
+   "lotSqft": 5969,
+   "yearBuilt": 1949,
+   "yearSold": 2010,
+   "homeType": "Townhouse",
+   "photos": [
+    {
+     "url": "https://fixtures.invalid/photos/0f7b4819022a/0.jpg",
+     "caption": null,
+     "thumbnailUrl": null
+    },
+    {
+     "url": "https://fixtures.invalid/photos/e7a09666228c/1.jpg",
+     "caption": null,
+     "thumbnailUrl": null
+    },
+    {
+     "url": "https://fixtures.invalid/photos/da60363df50e/2.jpg",
+     "caption": null,
+     "thumbnailUrl": null
+    }
+   ],
+   "map": {
+    "centroid": {
+     "lat": 41.975,
+     "lng": -87.715
+    },
+    "zoom": 14
+   }
+  },
+  "answer": 1745993,
+  "streetAddress": "642 Test St",
+  "exact": {
+   "lat": 41.976456,
+   "lng": -87.713924
+  }
+ },
+ {
+  "listing": {
+   "id": "fxl_e8e7bbfc73346309",
+   "neighborhood": "Seminole Heights",
+   "city": "Tampa",
+   "state": "FL",
+   "beds": 1,
+   "baths": 1,
+   "sqft": 1893,
+   "lotSqft": 7586,
+   "yearBuilt": 2014,
+   "yearSold": 2013,
+   "homeType": "Bungalow",
+   "photos": [
+    {
+     "url": "https://fixtures.invalid/photos/5bad4c9bdbbf/0.jpg",
+     "caption": null,
+     "thumbnailUrl": null
+    },
+    {
+     "url": "https://fixtures.invalid/photos/3b64d0361517/1.jpg",
+     "caption": null,
+     "thumbnailUrl": null
+    },
+    {
+     "url": "https://fixtures.invalid/photos/72c28b1b4213/2.jpg",
+     "caption": null,
+     "thumbnailUrl": null
+    }
+   ],
+   "map": {
+    "centroid": {
+     "lat": 27.875,
+     "lng": -82.485
+    },
+    "zoom": 14
+   }
+  },
+  "answer": 2646506,
+  "streetAddress": "4431 Demo Ave",
+  "exact": {
+   "lat": 27.872028,
+   "lng": -82.485215
+  }
+ },
+ {
+  "listing": {
+   "id": "fxl_bcfea5b723ec803b",
+   "neighborhood": "Bridgeport",
+   "city": "Chicago",
+   "state": "IL",
+   "beds": 5,
+   "baths": 4,
+   "sqft": 3395,
+   "lotSqft": 6931,
+   "yearBuilt": 2018,
+   "yearSold": 2002,
+   "homeType": "Townhouse",
+   "photos": [
+    {
+     "url": "https://fixtures.invalid/photos/99243aeadf79/0.jpg",
+     "caption": null,
+     "thumbnailUrl": null
+    },
+    {
+     "url": "https://fixtures.invalid/photos/04f2a9a65243/1.jpg",
+     "caption": null,
+     "thumbnailUrl": null
+    },
+    {
+     "url": "https://fixtures.invalid/photos/19113e417339/2.jpg",
+     "caption": null,
+     "thumbnailUrl": null
+    }
+   ],
+   "map": {
+    "centroid": {
+     "lat": 41.815000000000005,
+     "lng": -87.72500000000001
+    },
+    "zoom": 14
+   }
+  },
+  "answer": 2224298,
+  "streetAddress": "829 Fixture St",
+  "exact": {
+   "lat": 41.811275,
+   "lng": -87.723253
+  }
+ },
+ {
+  "listing": {
+   "id": "fxl_6b4b7edc830a870c",
+   "neighborhood": "Coronado",
+   "city": "Phoenix",
+   "state": "AZ",
+   "beds": 4,
+   "baths": 3.5,
+   "sqft": 1073,
+   "lotSqft": 3942,
+   "yearBuilt": 1987,
+   "yearSold": 2005,
+   "homeType": "Townhouse",
+   "photos": [
+    {
+     "url": "https://fixtures.invalid/photos/f26bed1644ea/0.jpg",
+     "caption": null,
+     "thumbnailUrl": null
+    },
+    {
+     "url": "https://fixtures.invalid/photos/11a33e9369d5/1.jpg",
+     "caption": null,
+     "thumbnailUrl": null
+    },
+    {
+     "url": "https://fixtures.invalid/photos/cb1813a48212/2.jpg",
+     "caption": null,
+     "thumbnailUrl": null
+    }
+   ],
+   "map": {
+    "centroid": {
+     "lat": 33.455000000000005,
+     "lng": -112.00500000000001
+    },
+    "zoom": 14
+   }
+  },
+  "answer": 1394150,
+  "streetAddress": "7349 Example Ave",
+  "exact": {
+   "lat": 33.459156,
+   "lng": -112.008882
+  }
+ },
+ {
+  "listing": {
+   "id": "fxl_36b19617f3f728c1",
+   "neighborhood": "Hyde Park",
+   "city": "Tampa",
+   "state": "FL",
+   "beds": 5,
+   "baths": 4.5,
+   "sqft": 3185,
+   "lotSqft": 7345,
+   "yearBuilt": 1955,
+   "yearSold": 2008,
+   "homeType": "Single Family",
+   "photos": [
+    {
+     "url": "https://fixtures.invalid/photos/b51a04a775c7/0.jpg",
+     "caption": null,
+     "thumbnailUrl": null
+    },
+    {
+     "url": "https://fixtures.invalid/photos/83b3c96bd42d/1.jpg",
+     "caption": null,
+     "thumbnailUrl": null
+    },
+    {
+     "url": "https://fixtures.invalid/photos/c8016c0c1792/2.jpg",
+     "caption": null,
+     "thumbnailUrl": null
+    }
+   ],
+   "map": {
+    "centroid": {
+     "lat": 27.955,
+     "lng": -82.47500000000001
+    },
+    "zoom": 14
+   }
+  },
+  "answer": 2786035,
+  "streetAddress": "7528 Example St",
+  "exact": {
+   "lat": 27.955751,
+   "lng": -82.477518
+  }
+ },
+ {
+  "listing": {
+   "id": "fxl_e07eaa71cafbe833",
+   "neighborhood": "Germantown",
+   "city": "Nashville",
+   "state": "TN",
+   "beds": 3,
+   "baths": 2,
+   "sqft": 3158,
+   "lotSqft": 8834,
+   "yearBuilt": 1915,
+   "yearSold": 2007,
+   "homeType": "Condo",
+   "photos": [
+    {
+     "url": "https://fixtures.invalid/photos/7666099a8b7c/0.jpg",
+     "caption": null,
+     "thumbnailUrl": null
+    },
+    {
+     "url": "https://fixtures.invalid/photos/7e7f1225693c/1.jpg",
+     "caption": null,
+     "thumbnailUrl": null
+    },
+    {
+     "url": "https://fixtures.invalid/photos/c69c0ae07e46/2.jpg",
+     "caption": null,
+     "thumbnailUrl": null
+    }
+   ],
+   "map": {
+    "centroid": {
+     "lat": 36.185,
+     "lng": -86.75500000000001
+    },
+    "zoom": 14
+   }
+  },
+  "answer": 2472594,
+  "streetAddress": "1626 Demo Way",
+  "exact": {
+   "lat": 36.183953,
+   "lng": -86.750481
+  }
+ },
+ {
+  "listing": {
+   "id": "fxl_7c790f0bf5c03879",
+   "neighborhood": "Hyde Park",
+   "city": "Austin",
+   "state": "TX",
+   "beds": 1,
+   "baths": 1,
+   "sqft": 1458,
+   "lotSqft": null,
+   "yearBuilt": 2007,
+   "yearSold": 2022,
+   "homeType": "Townhouse",
+   "photos": [
+    {
+     "url": "https://fixtures.invalid/photos/eca17772bf4e/0.jpg",
+     "caption": null,
+     "thumbnailUrl": null
+    },
+    {
+     "url": "https://fixtures.invalid/photos/494403a5cfec/1.jpg",
+     "caption": null,
+     "thumbnailUrl": null
+    },
+    {
+     "url": "https://fixtures.invalid/photos/7b6d0af69c85/2.jpg",
+     "caption": null,
+     "thumbnailUrl": null
+    }
+   ],
+   "map": {
+    "centroid": {
+     "lat": 30.305,
+     "lng": -97.745
+    },
+    "zoom": 14
+   }
+  },
+  "answer": 950920,
+  "streetAddress": "2874 Mock Way",
+  "exact": {
+   "lat": 30.307618,
+   "lng": -97.748286
+  }
+ },
+ {
+  "listing": {
+   "id": "fxl_b055ca43d850ee56",
+   "neighborhood": "12 South",
+   "city": "Nashville",
+   "state": "TN",
+   "beds": 2,
+   "baths": 1.5,
+   "sqft": 2039,
+   "lotSqft": null,
+   "yearBuilt": 1991,
+   "yearSold": 2003,
+   "homeType": "Condo",
+   "photos": [
+    {
+     "url": "https://fixtures.invalid/photos/c085ac1af306/0.jpg",
+     "caption": null,
+     "thumbnailUrl": null
+    },
+    {
+     "url": "https://fixtures.invalid/photos/b57965b8f3bf/1.jpg",
+     "caption": null,
+     "thumbnailUrl": null
+    },
+    {
+     "url": "https://fixtures.invalid/photos/260e1536a129/2.jpg",
+     "caption": null,
+     "thumbnailUrl": null
+    }
+   ],
+   "map": {
+    "centroid": {
+     "lat": 36.115,
+     "lng": -86.815
+    },
+    "zoom": 14
+   }
+  },
+  "answer": 2244544,
+  "streetAddress": "8673 Mock Ln",
+  "exact": {
+   "lat": 36.113866,
+   "lng": -86.819887
+  }
+ },
+ {
+  "listing": {
+   "id": "fxl_551120cbd722f56f",
+   "neighborhood": "Lincoln Square",
+   "city": "Chicago",
+   "state": "IL",
+   "beds": 2,
+   "baths": 1,
+   "sqft": 980,
+   "lotSqft": 5387,
+   "yearBuilt": 1934,
+   "yearSold": 2011,
+   "homeType": "Townhouse",
+   "photos": [
+    {
+     "url": "https://fixtures.invalid/photos/47525c4211cd/0.jpg",
+     "caption": null,
+     "thumbnailUrl": null
+    },
+    {
+     "url": "https://fixtures.invalid/photos/777a6d36589f/1.jpg",
+     "caption": null,
+     "thumbnailUrl": null
+    },
+    {
+     "url": "https://fixtures.invalid/photos/edbda3a094ff/2.jpg",
+     "caption": null,
+     "thumbnailUrl": null
+    }
+   ],
+   "map": {
+    "centroid": {
+     "lat": 41.855000000000004,
+     "lng": -87.655
+    },
+    "zoom": 14
+   }
+  },
+  "answer": 1335961,
+  "streetAddress": "3800 Mock Way",
+  "exact": {
+   "lat": 41.852252,
+   "lng": -87.65963
+  }
+ },
+ {
+  "listing": {
+   "id": "fxl_79e13cb6785e89d4",
+   "neighborhood": "12 South",
+   "city": "Nashville",
+   "state": "TN",
+   "beds": 1,
+   "baths": 1,
+   "sqft": 2523,
+   "lotSqft": 8758,
+   "yearBuilt": 1971,
+   "yearSold": 1995,
+   "homeType": "Condo",
+   "photos": [
+    {
+     "url": "https://fixtures.invalid/photos/482ca267b7f1/0.jpg",
+     "caption": null,
+     "thumbnailUrl": null
+    },
+    {
+     "url": "https://fixtures.invalid/photos/4ab7ca9cc42e/1.jpg",
+     "caption": null,
+     "thumbnailUrl": null
+    },
+    {
+     "url": "https://fixtures.invalid/photos/2ded707ce46a/2.jpg",
+     "caption": null,
+     "thumbnailUrl": null
+    }
+   ],
+   "map": {
+    "centroid": {
+     "lat": 36.255,
+     "lng": -86.715
+    },
+    "zoom": 14
+   }
+  },
+  "answer": 2634538,
+  "streetAddress": "7697 Example Way",
+  "exact": {
+   "lat": 36.253261,
+   "lng": -86.719847
+  }
+ },
+ {
+  "listing": {
+   "id": "fxl_94d83d0123f15e08",
+   "neighborhood": "Germantown",
+   "city": "Nashville",
+   "state": "TN",
+   "beds": 1,
+   "baths": 1,
+   "sqft": 2036,
+   "lotSqft": 5268,
+   "yearBuilt": 1913,
+   "yearSold": 2008,
+   "homeType": "Single Family",
+   "photos": [
+    {
+     "url": "https://fixtures.invalid/photos/0fe0610c87a2/0.jpg",
+     "caption": null,
+     "thumbnailUrl": null
+    },
+    {
+     "url": "https://fixtures.invalid/photos/ca43ecfde5f9/1.jpg",
+     "caption": null,
+     "thumbnailUrl": null
+    },
+    {
+     "url": "https://fixtures.invalid/photos/ad089f8b526f/2.jpg",
+     "caption": null,
+     "thumbnailUrl": null
+    }
+   ],
+   "map": {
+    "centroid": {
+     "lat": 36.255,
+     "lng": -86.805
+    },
+    "zoom": 14
+   }
+  },
+  "answer": 2142107,
+  "streetAddress": "127 Example St",
+  "exact": {
+   "lat": 36.258942,
+   "lng": -86.800032
+  }
+ },
+ {
+  "listing": {
+   "id": "fxl_b05156b0494817de",
+   "neighborhood": "Pearl",
+   "city": "Portland",
+   "state": "OR",
+   "beds": 1,
+   "baths": 1,
+   "sqft": 3486,
+   "lotSqft": 7001,
+   "yearBuilt": 1919,
+   "yearSold": 2006,
+   "homeType": "Townhouse",
+   "photos": [
+    {
+     "url": "https://fixtures.invalid/photos/01e569a64104/0.jpg",
+     "caption": null,
+     "thumbnailUrl": null
+    },
+    {
+     "url": "https://fixtures.invalid/photos/5e2815efbb11/1.jpg",
+     "caption": null,
+     "thumbnailUrl": null
+    },
+    {
+     "url": "https://fixtures.invalid/photos/8ac6260a5e52/2.jpg",
+     "caption": null,
+     "thumbnailUrl": null
+    }
+   ],
+   "map": {
+    "centroid": {
+     "lat": 45.495000000000005,
+     "lng": -122.605
+    },
+    "zoom": 14
+   }
+  },
+  "answer": 1050934,
+  "streetAddress": "451 Sample Way",
+  "exact": {
+   "lat": 45.493323,
+   "lng": -122.603406
+  }
+ },
+ {
+  "listing": {
+   "id": "fxl_0a1cbb93b10ffd6d",
+   "neighborhood": "Encanto",
+   "city": "Phoenix",
+   "state": "AZ",
+   "beds": 2,
+   "baths": 1.5,
+   "sqft": 2130,
+   "lotSqft": 4681,
+   "yearBuilt": 1943,
+   "yearSold": null,
+   "homeType": "Condo",
+   "photos": [
+    {
+     "url": "https://fixtures.invalid/photos/ce1994921181/0.jpg",
+     "caption": null,
+     "thumbnailUrl": null
+    },
+    {
+     "url": "https://fixtures.invalid/photos/ab5f945eda31/1.jpg",
+     "caption": null,
+     "thumbnailUrl": null
+    },
+    {
+     "url": "https://fixtures.invalid/photos/31f81c196d75/2.jpg",
+     "caption": null,
+     "thumbnailUrl": null
+    }
+   ],
+   "map": {
+    "centroid": {
+     "lat": 33.445,
+     "lng": -112.165
+    },
+    "zoom": 14
+   }
+  },
+  "answer": 2549243,
+  "streetAddress": "6363 Mock Way",
+  "exact": {
+   "lat": 33.447182,
+   "lng": -112.161533
+  }
+ },
+ {
+  "listing": {
+   "id": "fxl_b49bf5894fbcc9cd",
+   "neighborhood": "East Nashville",
+   "city": "Nashville",
+   "state": "TN",
+   "beds": 1,
+   "baths": 1,
+   "sqft": 1816,
+   "lotSqft": 7308,
+   "yearBuilt": 2007,
+   "yearSold": 2005,
+   "homeType": "Bungalow",
+   "photos": [
+    {
+     "url": "https://fixtures.invalid/photos/18e0222d5500/0.jpg",
+     "caption": null,
+     "thumbnailUrl": null
+    },
+    {
+     "url": "https://fixtures.invalid/photos/8e0c716c281a/1.jpg",
+     "caption": null,
+     "thumbnailUrl": null
+    },
+    {
+     "url": "https://fixtures.invalid/photos/3c8b58cabf08/2.jpg",
+     "caption": null,
+     "thumbnailUrl": null
+    }
+   ],
+   "map": {
+    "centroid": {
+     "lat": 36.175000000000004,
+     "lng": -86.845
+    },
+    "zoom": 14
+   }
+  },
+  "answer": 2474454,
+  "streetAddress": "5758 Fixture Ln",
+  "exact": {
+   "lat": 36.178519,
+   "lng": -86.84862
+  }
+ }
+]

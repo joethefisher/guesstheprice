@@ -84,3 +84,38 @@ jobs:
 
       - name: Unit tests
         run: npm run test:run
+
+  # The Open House live server (live/): its own package, excluded from the root tsc/lint/vitest.
+  # Typecheck, unit tests (engine, no-leak + differential, shell, router, churn, fuse) and a
+  # wrangler bundle dry run. No Cloudflare credentials: nothing here deploys or calls the API.
+  live:
+    name: live
+    # GitHub-hosted only. Never self-hosted (runner cap on the Mac mini).
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: live
+    env:
+      WRANGLER_SEND_METRICS: "false"
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+          cache-dependency-path: live/package-lock.json
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Typecheck
+        run: npm run typecheck
+
+      - name: Unit tests
+        run: npm test
+
+      - name: Build (wrangler deploy --dry-run)
+        run: npm run build

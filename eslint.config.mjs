@@ -54,5 +54,8 @@ export default defineConfig([
     // Static design exports (HTML/JSX mockups), not part of the app build.
     "export_amazon/**",
     "next-env.d.ts",
+    // live/ build output (wrangler --dry-run bundle, local wrangler state)
+    "live/dist/**",
+    "live/.wrangler/**",
   ]),
 ]);
