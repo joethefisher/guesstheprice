@@ -1,0 +1,256 @@
+/**
+ * The Durable Object body (shell.ts) against a fake ctx: storage, the single alarm, hibernation
+ * (a new shell over the same sockets + storage), a real restart (sockets gone), the dealer
+ * calls, strikes and the per-connection rate limit.
+ */
+import { describe, expect, it } from "vitest";
+import { FakeCtx, FakeWs, T0, fixtureDealer } from "../helpers";
+import { OpenHouseShell, type ShellDeps } from "../../src/shell";
+import { CLOSE, COUNTDOWN_MS, IDLE_EXPIRE_MS, type ClientMsg } from "../../src/protocol";
+import type { Player } from "../../src/ticket";
+import type { Dealer } from "../../src/dealer";
+
+function rig(opts: { dealer?: Dealer; persistResults?: boolean } = {}) {
+  const ctx = new FakeCtx();
+  const clock = { now: T0 };
+  let n = 0;
+  const units: number[] = [];
+  const dealer = opts.dealer ?? fixtureDealer();
+  const deps: ShellDeps = {
+    now: () => clock.now,
+    id: () => `id${++n}`,
+    dealer,
+    persistResults: opts.persistResults ?? false,
+    env: "test",
+    count: (u) => units.push(u),
+  };
+  let shell = new OpenHouseShell(ctx, deps);
+  const player = (pk: string, name: string, host = false): Player => ({ code: "K7Q4XM", pk, name, si: pk.startsWith("u:"), host });
+  const join = async (pk: string, name: string, host = false, acceptNew = true) => {
+    const ws = new FakeWs();
+    await shell.connect(ws, player(pk, name, host), acceptNew);
+    return ws;
+  };
+  const send = (ws: FakeWs, m: ClientMsg | string) => shell.message(ws, typeof m === "string" ? m : JSON.stringify(m));
+  /** move the clock and run the alarm if due, like workerd */
+  const tick = async (ms: number) => {
+    const until = clock.now + ms;
+    for (let i = 0; i < 100; i++) {
+      const at = ctx.storage.alarm;
+      if (at === null || at > until) break;
+      clock.now = Math.max(clock.now, at);
+      await shell.alarm();
+      await shell.settled();
+    }
+    clock.now = until;
+  };
+  return {
+    ctx,
+    clock,
+    units,
+    dealer,
+    get shell() {
+      return shell;
+    },
+    rehydrate: async () => {
+      shell = new OpenHouseShell(ctx, deps);
+      await shell.load();
+      return shell;
+    },
+    join,
+    send,
+    tick,
+  };
+}
+
+describe("shell: storage, alarm, dealer", () => {
+  it("first connect creates the open house, persists it and arms the alarm", async () => {
+    const r = rig();
+    const a = await r.join("u:host", "Avery", true);
+    expect(a.last("welcome")!.snapshot.phase).toBe("lobby");
+    const stored = r.ctx.storage.map.get("state") as { code: string; players: unknown[] };
+    expect(stored.code).toBe("K7Q4XM");
+    expect(stored.players).toHaveLength(1);
+    expect(r.ctx.storage.alarm).toBe(T0 + 24 * 3600_000);
+    expect(a.tags).toHaveLength(1);
+  });
+
+  it("plays a timed round: background deal, countdown alarm, then the roundEnd alarm reveals", async () => {
+    const r = rig();
+    const a = await r.join("u:host", "Avery", true);
+    const b = await r.join("a:b", "Blake");
+    await r.send(a, { type: "set_settings", settings: { rounds: 2, timerSec: 10 } });
+    await r.send(a, { type: "start" });
+    await r.shell.settled();
+    expect(b.last("countdown")!.startsAt).toBe(T0 + COUNTDOWN_MS);
+    expect(r.ctx.storage.alarm).toBe(T0 + COUNTDOWN_MS);
+    await r.tick(COUNTDOWN_MS);
+    const rs = b.last("round_start")!;
+    expect(rs.n).toBe(1);
+    expect(r.ctx.storage.alarm).toBe(rs.endsAt! + 500);
+    await r.send(a, { type: "guess", n: 1, value: 400_000 });
+    expect(b.last("locked")).toMatchObject({ n: 1 });
+    expect(b.last("reveal")).toBeUndefined();
+    await r.tick(10_500);
+    const rev = b.last("reveal")!;
+    expect(rev.n).toBe(1);
+    expect(rev.results.map((x) => x.guess)).toEqual([400_000, null]);
+    // persisted after every transition: storage is in the reveal phase
+    expect((r.ctx.storage.map.get("state") as { phase: string }).phase).toBe("reveal");
+  });
+
+  it("survives hibernation: a new shell over the same sockets + storage keeps every identity", async () => {
+    const r = rig();
+    const a = await r.join("u:host", "Avery", true);
+    const b = await r.join("a:b", "Blake");
+    await r.send(a, { type: "start" });
+    await r.shell.settled();
+    await r.tick(COUNTDOWN_MS);
+    const bId = b.last("welcome")!.you;
+    await r.send(b, { type: "guess", n: 1, value: 333_333 });
+    // evicted from memory; the hibernated sockets stay connected
+    await r.rehydrate();
+    expect(r.shell.state!.players.every((p) => p.conn !== null)).toBe(true);
+    await r.send(a, { type: "guess", n: 1, value: 444_444 });
+    const rev = a.last("reveal")!;
+    expect(rev.results.find((x) => x.playerId === bId)!.guess).toBe(333_333);
+  });
+
+  it("after a real restart (sockets gone) players are offline, and a reconnect gets the snapshot with myGuess", async () => {
+    const r = rig();
+    const a = await r.join("u:host", "Avery", true);
+    const b = await r.join("a:b", "Blake");
+    await r.join("a:c", "Casey");
+    await r.send(a, { type: "start" });
+    await r.shell.settled();
+    await r.tick(COUNTDOWN_MS);
+    await r.send(b, { type: "guess", n: 1, value: 515_151 });
+    r.ctx.restart();
+    await r.rehydrate();
+    expect(r.shell.state!.players.every((p) => p.conn === null)).toBe(true);
+    expect(r.shell.state!.phase).toBe("round"); // nobody connected: the round waits for its timer
+    const b2 = await r.join("a:b", "Blake");
+    const w = b2.last("welcome")!;
+    expect(w.snapshot.round).toMatchObject({ n: 1, myGuess: 515_151 });
+    expect(w.snapshot.round!.lockedIds).toEqual([w.you]);
+  });
+
+  it("the kill switch / soft fuse refuses NEW open houses only", async () => {
+    const r = rig();
+    const ws = await r.join("u:host", "Avery", true, false);
+    expect(ws.closedWith?.code).toBe(CLOSE.break);
+    expect(ws.last("error")).toMatchObject({ code: "break" });
+    expect(r.shell.state).toBeNull();
+    expect(r.ctx.storage.map.size).toBe(0);
+    // an existing one keeps taking players
+    const r2 = rig();
+    await r2.join("u:host", "Avery", true, true);
+    const g = await r2.join("a:g", "Guest", false, false);
+    expect(g.closedWith).toBeNull();
+    expect(g.last("welcome")).toBeDefined();
+  });
+
+  it("13th socket: close 4003", async () => {
+    const r = rig();
+    for (let i = 0; i < 12; i++) await r.join(`a:p${i}`, `Player ${i}`);
+    const extra = await r.join("a:p13", "Thirteen");
+    expect(extra.closedWith?.code).toBe(CLOSE.full);
+    expect(extra.last("error")).toMatchObject({ code: "full" });
+  });
+
+  it("a failed deal goes back to the lobby", async () => {
+    const r = rig({ dealer: fixtureDealer({ failDeals: 1 }) });
+    const a = await r.join("u:host", "Avery", true);
+    await r.join("a:b", "Blake");
+    await r.send(a, { type: "start" });
+    await r.shell.settled();
+    expect(r.shell.state!.phase).toBe("lobby");
+    expect(a.msgs().some((m) => m.type === "error" && m.code === "deal_failed")).toBe(true);
+  });
+
+  it("results: skipped when PERSIST_RESULTS=0; posted (with env) and retried by alarm when on", async () => {
+    const play = async (r: ReturnType<typeof rig>) => {
+      const a = await r.join("u:host", "Avery", true);
+      const b = await r.join("a:b", "Blake");
+      await r.send(a, { type: "set_settings", settings: { rounds: 1 } });
+      await r.send(a, { type: "start" });
+      await r.shell.settled();
+      await r.tick(COUNTDOWN_MS);
+      await r.send(a, { type: "guess", n: 1, value: 1000 });
+      await r.send(b, { type: "guess", n: 1, value: 2000 });
+      await r.send(a, { type: "next" });
+      await r.shell.settled();
+      return a;
+    };
+    const off = rig();
+    const a = await play(off);
+    expect(a.last("final")).toBeDefined();
+    expect((off.dealer as ReturnType<typeof fixtureDealer>).results).toHaveLength(0);
+    expect(off.shell.state!.results).toBeNull();
+
+    const on = rig({ persistResults: true, dealer: fixtureDealer({ failResults: 2 }) });
+    await play(on);
+    expect(on.shell.state!.results?.attempt).toBe(1);
+    expect(on.ctx.storage.alarm).toBe(on.clock.now + 5_000);
+    await on.tick(5_000);
+    await on.tick(10_000);
+    const posted = (on.dealer as ReturnType<typeof fixtureDealer>).results;
+    expect(posted).toHaveLength(1);
+    expect(posted[0].env).toBe("test");
+    expect(posted[0].players.map((p) => p.playerKey).sort()).toEqual(["a:b", "u:host"]);
+    expect(on.shell.state!.results).toBeNull();
+  });
+
+  it("expiry wipes storage down to a tombstone and refuses later tickets with 4004", async () => {
+    const r = rig();
+    const a = await r.join("u:host", "Avery", true);
+    await r.shell.close(a);
+    await r.tick(IDLE_EXPIRE_MS);
+    const stored = r.ctx.storage.map.get("state") as { expired: boolean; players: unknown[] };
+    expect([...r.ctx.storage.map.keys()]).toEqual(["state"]);
+    expect(stored).toMatchObject({ expired: true, players: [] });
+    expect(r.ctx.storage.alarm).toBeNull();
+    const late = await r.join("a:late", "Late");
+    expect(late.closedWith?.code).toBe(CLOSE.gone);
+  });
+});
+
+describe("shell: hostile clients", () => {
+  it("unknown message types are ignored; 3 invalid ones close with 4000", async () => {
+    const r = rig();
+    const a = await r.join("u:host", "Avery", true);
+    await r.send(a, JSON.stringify({ type: "future_feature", x: 1 }));
+    expect(a.closedWith).toBeNull();
+    expect(a.msgs().filter((m) => m.type === "error")).toHaveLength(0);
+    await r.send(a, "not json");
+    await r.send(a, JSON.stringify({ type: "guess", n: 1, value: -5 }));
+    expect(a.closedWith).toBeNull();
+    expect(a.msgs().filter((m) => m.type === "error" && m.code === "bad_message")).toHaveLength(2);
+    await r.send(a, JSON.stringify({ type: "set_settings", settings: { rounds: 50 } }));
+    expect(a.closedWith?.code).toBe(CLOSE.bad);
+  });
+
+  it("over 10 msgs/s (burst 20) closes with 4029", async () => {
+    const r = rig();
+    const a = await r.join("u:host", "Avery", true);
+    for (let i = 0; i < 20; i++) await r.send(a, { type: "ping", t: i });
+    expect(a.closedWith).toBeNull();
+    expect(a.msgs().filter((m) => m.type === "pong")).toHaveLength(20);
+    await r.send(a, { type: "ping", t: 99 });
+    expect(a.closedWith?.code).toBe(CLOSE.rateLimited);
+  });
+
+  it("ping is answered without touching storage; fuse units are counted", async () => {
+    const r = rig();
+    const a = await r.join("u:host", "Avery", true);
+    const writes = r.ctx.storage.rowsWritten;
+    for (let i = 0; i < 20; i++) {
+      r.clock.now += 200;
+      await r.send(a, { type: "ping", t: i });
+    }
+    expect(r.ctx.storage.rowsWritten).toBe(writes);
+    expect(a.last("pong")).toMatchObject({ t: 19, serverNow: r.clock.now });
+    // 20 incoming messages = 1 billed DO request; plus the rows written by the connect
+    expect(r.units.reduce((x, y) => x + y, 0)).toBeGreaterThanOrEqual(3);
+  });
+});

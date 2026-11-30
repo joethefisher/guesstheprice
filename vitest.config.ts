@@ -11,8 +11,9 @@ export default defineConfig({
     setupFiles: ["./test/setup.ts"],
     // Keep vitest out of playwright-tests/ — Playwright has its own
     // runner and syntax (test imports from @playwright/test); vitest
-    // would fail to run those files.
-    exclude: ["**/node_modules/**", "**/dist/**", "**/.next/**", "**/playwright-tests/**"],
+    // would fail to run those files. live/ (the Open House worker) has
+    // its own package.json and vitest config: `cd live && npm test`.
+    exclude: ["**/node_modules/**", "**/dist/**", "**/.next/**", "**/playwright-tests/**", "live/**"],
   },
   resolve: {
     alias: {
