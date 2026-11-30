@@ -11,11 +11,14 @@ import { useEffect, useRef, useState } from "react";
  * the reveal timeline drives that from outside.
  */
 
-export type FlapSize = "xxl" | "xl" | "md" | "sm";
+export type FlapSize = "xxl" | "xl" | "lg" | "md" | "sm";
 
 const SIZES: Record<FlapSize, { w: number; h: number; font: number; comma: number; dollar: number; gap: number }> = {
   xxl: { w: 36, h: 62, font: 52, comma: 17, dollar: 25, gap: 3 },
   xl: { w: 28, h: 48, font: 40, comma: 14, dollar: 20, gap: 2 },
+  // The hero cell on screens narrower than 375px: 26px digits keep the
+  // fixed-width sign inside a 360px screen.
+  lg: { w: 26, h: 48, font: 40, comma: 13, dollar: 18, gap: 2 },
   md: { w: 20, h: 32, font: 26, comma: 10, dollar: 14, gap: 2 },
   sm: { w: 14, h: 22, font: 17, comma: 7, dollar: 10, gap: 1 },
 };
@@ -33,6 +36,15 @@ export function cellWidth(char: string, size: FlapSize): number {
 export function boardWidth(text: string, size: FlapSize): number {
   const chars = Array.from(text);
   return chars.reduce((sum, c) => sum + cellWidth(c, size), 0) + Math.max(0, chars.length - 1) * SIZES[size].gap;
+}
+
+/** The widest price the slider can reach. The sign's flap window is sized
+ *  for it so the sign is one size in every state. */
+export const MAX_BOARD_TEXT = "$20,000,000";
+
+/** Width of the widest board at `size`: 292px at xl. */
+export function maxBoardWidth(size: FlapSize): number {
+  return boardWidth(MAX_BOARD_TEXT, size);
 }
 
 interface FlapCellProps {
@@ -61,6 +73,7 @@ export function FlapCell({ char, size, flapMs = 40 }: FlapCellProps) {
   return (
     <span
       className="flap-cell"
+      data-size={size}
       style={{ width: w, height: s.h, fontSize: s.font, lineHeight: `${s.h}px` }}
       aria-hidden="true"
     >

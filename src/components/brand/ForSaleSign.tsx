@@ -3,6 +3,7 @@
 import { motion, useAnimationControls, type MotionValue } from "framer-motion";
 import { useEffect, type ReactNode } from "react";
 import { BulbRing, type BulbState } from "./Bulbs";
+import { maxBoardWidth, type FlapSize } from "./FlapBoard";
 
 /**
  * The FOR SALE sign (B3). A rectangle, radius 6, sign-red fill, 3px rail
@@ -27,6 +28,9 @@ interface Props {
   mount?: "arm" | "post";
   /** Height of the post below the sign when mount="post", px. */
   postHeight?: number;
+  /** Draw the post on down past the sign's box so it always reaches the
+   *  ground; the parent clips it at the lawn line (overflow: hidden). */
+  postFill?: boolean;
   /** Bulbs around the edge. */
   bulbs?: BulbState | null;
   bulbStepMs?: number;
@@ -46,6 +50,9 @@ interface Props {
   compact?: boolean;
   /** Larger lettering for desktop placements. */
   large?: boolean;
+  /** Flap size of the board inside. Fixes the window at the width of
+   *  "$20,000,000" so the sign is one size whatever the price. */
+  flapSize?: FlapSize;
   className?: string;
   testId?: string;
 }
@@ -57,6 +64,7 @@ export function ForSaleSign({
   soldAngle = -9,
   mount = "arm",
   postHeight = 56,
+  postFill = false,
   bulbs = null,
   bulbStepMs = 30,
   sway,
@@ -67,6 +75,7 @@ export function ForSaleSign({
   night = false,
   compact = false,
   large = false,
+  flapSize,
   className = "",
   testId,
 }: Props) {
@@ -88,6 +97,10 @@ export function ForSaleSign({
   const shadow = night ? "none" : "var(--shadow-noon)";
   const pad = compact ? 10 : large ? 18 : 14;
   const forSaleSize = compact ? 20 : large ? 36 : 28;
+  const windowPad = compact ? 4 : 6;
+  // Fixed window: the widest price plus the window padding (304px at xl),
+  // capped at the container. Cells are centred inside it.
+  const windowWidth = flapSize ? maxBoardWidth(flapSize) + windowPad * 2 : undefined;
 
   return (
     <div className={`relative flex flex-col items-center ${className}`} data-testid={testId}>
@@ -100,7 +113,7 @@ export function ForSaleSign({
       </div>
 
       {/* Sway wrapper (drag) > swing wrapper (jolt/kick) > sign */}
-      <motion.div style={{ rotate: sway, transformOrigin: "50% 0%" }} className="relative">
+      <motion.div style={{ rotate: sway, transformOrigin: "50% 0%", maxWidth: "100%" }} className="relative">
         <motion.div animate={swing} style={{ transformOrigin: "50% 0%" }} className="relative flex flex-col items-center">
           {/* Hooks */}
           <div className="flex w-full justify-between px-[18px]" aria-hidden="true">
@@ -135,25 +148,35 @@ export function ForSaleSign({
                   lineHeight: `${forSaleSize + 4}px`,
                   letterSpacing: "0.02em",
                   textTransform: "uppercase",
-                  marginBottom: compact ? 6 : 8,
+                  // Air between the line and the window, so the SOLD rider's
+                  // lower-left corner (at -11 degrees) clears the flap cells.
+                  marginBottom: compact ? 10 : large ? 21 : 15,
                 }}
               >
                 For sale
+                {/* SOLD rider, centred across the FOR SALE line and sized to
+                    the phrase, so the whole phrase is covered at every size */}
+                {sold !== "none" && (
+                  <SoldRider mode={sold} delay={soldDelay} angle={soldAngle} compact={compact} large={large} />
+                )}
               </div>
 
               {/* Flap window */}
               <div
-                className="relative flex items-center justify-center"
-                style={{ background: "var(--flap-recess)", borderRadius: 4, padding: compact ? 4 : 6, minWidth: compact ? 150 : 200 }}
+                className="relative flex items-center justify-center overflow-hidden"
+                data-testid="flap-window"
+                style={{
+                  background: "var(--flap-recess)",
+                  borderRadius: 4,
+                  padding: windowPad,
+                  ...(windowWidth != null
+                    ? { width: windowWidth, maxWidth: "100%" }
+                    : { minWidth: compact ? 150 : 200 }),
+                }}
               >
                 {board}
               </div>
             </div>
-
-            {/* SOLD rider across the FOR SALE line, overhanging the left edge */}
-            {sold !== "none" && (
-              <SoldRider mode={sold} delay={soldDelay} angle={soldAngle} compact={compact} large={large} />
-            )}
 
             {bulbs && <BulbRing state={bulbs} stepMs={bulbStepMs} size={compact ? 9 : 11} across={compact ? 10 : 12} down={compact ? 2 : 3} />}
           </div>
@@ -167,7 +190,7 @@ export function ForSaleSign({
         <div
           aria-hidden="true"
           className="absolute"
-          style={{ left: 0, top: 0, width: 10, bottom: 0, background: "var(--surface)", borderRadius: "2px 2px 0 0", boxShadow: night ? "none" : "2px 0 0 var(--noon)" }}
+          style={{ left: 0, top: 0, width: 10, ...(postFill ? { height: 4000 } : { bottom: 0 }), background: "var(--surface)", borderRadius: "2px 2px 0 0", boxShadow: night ? "none" : "2px 0 0 var(--noon)" }}
         />
       )}
       {mount === "post" && <div style={{ height: postHeight }} aria-hidden="true" />}
@@ -191,8 +214,20 @@ interface SoldProps {
   large?: boolean;
 }
 
+/**
+ * The SOLD rider. Rendered inside the "FOR SALE" line box: it is centred on
+ * the phrase, as wide as the phrase plus about 40px, centred on the caps and
+ * tall enough to cover them across the whole phrase at -9 or -11 degrees, so
+ * at most the foot of the E shows. Its lower-left corner clears the flap
+ * cells (see the FOR SALE line's bottom margin).
+ */
 export function SoldRider({ mode, delay = 0, angle = -9, compact = false, large = false }: SoldProps) {
   const size = compact ? 24 : large ? 44 : 34;
+  const overhang = compact ? 28 : large ? 48 : 40;
+  // Tall enough that, tilted, it covers the cap height across the whole
+  // phrase; centred on the caps (a few px above the line box centre).
+  const padY = compact ? 4 : large ? 7 : 6;
+  const raise = compact ? 3 : large ? 5 : 4;
   const initial =
     mode === "slap"
       ? { scale: 1.5, rotate: -16, opacity: 0 }
@@ -204,15 +239,18 @@ export function SoldRider({ mode, delay = 0, angle = -9, compact = false, large 
       ? { delay, duration: 0.12, ease: [0.7, 0, 1, 1] as [number, number, number, number], opacity: { delay, duration: 0.04 } }
       : { delay, duration: 0.12 };
   return (
-    <motion.div
+    <span
+      className="pointer-events-none absolute inset-x-0 z-10 flex items-center justify-center"
+      style={{ top: -raise, bottom: raise }}
+    >
+    <motion.span
       data-testid="sold-rider"
       initial={initial}
       animate={{ scale: 1, rotate: angle, opacity: 1 }}
       transition={transition}
-      className="absolute z-10 select-none"
+      className="block flex-none select-none text-center"
       style={{
-        left: -10,
-        top: compact ? 6 : 8,
+        width: `calc(100% + ${overhang}px)`,
         background: "var(--sold)",
         borderRadius: "var(--r-rider)",
         boxShadow: "inset 0 0 0 2px var(--on-sold), var(--shadow-rider)",
@@ -220,14 +258,15 @@ export function SoldRider({ mode, delay = 0, angle = -9, compact = false, large 
         fontWeight: 900,
         fontSize: size,
         lineHeight: `${size}px`,
-        padding: compact ? "3px 12px" : "4px 18px",
+        padding: `${padY}px 0`,
         letterSpacing: "0.04em",
         textTransform: "uppercase",
         transformOrigin: "50% 50%",
       }}
     >
       Sold
-    </motion.div>
+    </motion.span>
+    </span>
   );
 }
 

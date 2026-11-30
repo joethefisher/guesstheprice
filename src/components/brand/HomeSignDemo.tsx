@@ -3,7 +3,8 @@
 import { useEffect, useState } from "react";
 import { useReducedMotion } from "framer-motion";
 import { ForSaleSign } from "./ForSaleSign";
-import { FlapBoard, boardPrice } from "./FlapBoard";
+import { FlapBoard, boardPrice, type FlapSize } from "./FlapBoard";
+import { useMediaQuery } from "./useMediaQuery";
 import { planReveal, useRevealClock, boardAt, digitCount } from "./revealTimeline";
 
 export interface DemoHouse {
@@ -74,6 +75,8 @@ interface SignProps {
 
 export function HomeSign({ demo, compact = false, large = false, postHeight = 40, night = false, className = "" }: SignProps) {
   const { sold, plan, reduced, board, run, house } = demo;
+  const narrow = useMediaQuery("(max-width: 374px)");
+  const flapSize: FlapSize = compact ? "md" : large ? "xxl" : narrow ? "lg" : "xl";
   return (
     <ForSaleSign
       key={house?.photoUrl ?? "none"}
@@ -83,6 +86,7 @@ export function HomeSign({ demo, compact = false, large = false, postHeight = 40
       postHeight={postHeight}
       compact={compact}
       large={large}
+      flapSize={flapSize}
       night={night}
       sold={sold ? (reduced ? "on" : "slap") : "none"}
       soldDelay={plan && sold ? plan.slapStart / 1000 : 0}
@@ -92,7 +96,7 @@ export function HomeSign({ demo, compact = false, large = false, postHeight = 40
         <FlapBoard
           text={board.text}
           spin={board.spin}
-          size={compact ? "md" : large ? "xxl" : "xl"}
+          size={flapSize}
           label={sold && house ? `Sold sign, listed at ${demo.target}` : "For sale, price hidden"}
         />
       }
