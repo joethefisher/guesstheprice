@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { auth } from "@/lib/auth";
 import { prisma } from "@/lib/db";
+import { guardViewer, revealedDailyAnswers } from "@/lib/daily/guard";
 
 export const dynamic = "force-dynamic";
 
@@ -122,16 +123,37 @@ export async function POST(req: NextRequest) {
     }
   }
 
+  // Answer-leak guard (daily-7 spec §6, §8): for a house in a daily set
+  // that can still be played, the price is written only once the caller's
+  // own attempt has revealed that round (and then it is the snapshot they
+  // were scored on). Otherwise the save is stored with no score. Inactive
+  // (null, no DB query) while the daily flags are unset.
+  let actualPrice = listing.listPrice;
+  let hasScore = guess != null;
+  if (hasScore) {
+    let gate: Map<string, number | null> | null;
+    try {
+      const now = Date.now();
+      gate = await revealedDailyAnswers(prisma, userId, [listingId], now, process.env, guardViewer(req, now));
+    } catch {
+      return NextResponse.json({ error: "save failed" }, { status: 500 });
+    }
+    if (gate?.has(listingId)) {
+      const revealed = gate.get(listingId) ?? null;
+      if (revealed === null) hasScore = false;
+      else actualPrice = revealed;
+    }
+  }
+
   // Score fields only get written when this is a reveal-upgrade (guess != null).
   // A subsequent pre-reveal click on an existing saved row must not clobber the
   // user's actual score data with nulls.
-  const hasScore = guess != null;
   const scoreData = hasScore
     ? {
         guess,
         tier: tier ?? null,
         accuracy: accuracy ?? null,
-        actualPrice: listing.listPrice,
+        actualPrice,
       }
     : null;
 

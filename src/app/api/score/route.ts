@@ -5,6 +5,7 @@ import { prisma } from "@/lib/db";
 import { answerPrice } from "@/lib/answer-price";
 import { scoreGuess, accuracyFromGuess } from "@/lib/scoring";
 import { getReaction, getSubReaction } from "@/lib/reactions";
+import { guardViewer, guardedListingIds } from "@/lib/daily/guard";
 
 export const dynamic = "force-dynamic";
 
@@ -32,6 +33,22 @@ export async function POST(req: NextRequest) {
   }
 
   const { listingId, guess, gameId, roundNumber } = parsed.data;
+
+  // Answer-leak guard (daily-7 spec §6, §8): never reveal the price of a
+  // house in a daily set that can still be played. 409 is the existing
+  // "can't score this listing" contract, so free play just swaps in another
+  // home. Inactive (null, no DB query) while DAILY7_START_NUMBER and
+  // STAFF_FLAG_TOKEN are unset, so this route is unchanged in prod today.
+  let guarded: Set<string> | null;
+  try {
+    const now = Date.now();
+    guarded = await guardedListingIds(prisma, now, process.env, guardViewer(req, now));
+  } catch {
+    return NextResponse.json({ error: "db error" }, { status: 500 });
+  }
+  if (guarded?.has(listingId)) {
+    return NextResponse.json({ error: "daily_listing" }, { status: 409 });
+  }
 
   const listing = await prisma.listing.findUnique({
     where: { id: listingId },
@@ -67,6 +84,11 @@ export async function POST(req: NextRequest) {
   if (gameId && roundNumber != null) {
     const session = await auth();
     const game = await prisma.game.findUnique({ where: { id: gameId } });
+    // Daily attempts are scored only by /api/daily/guess (sequential, one
+    // guess per round, answer snapshot). Never write or rewrite their rounds here.
+    if (game?.gameType === "daily") {
+      return NextResponse.json({ error: "use_daily_guess" }, { status: 400 });
+    }
     if (game && !game.completedAt) {
       const authorized =
         game.userId === null

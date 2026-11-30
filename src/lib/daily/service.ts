@@ -78,6 +78,63 @@ export function previousDayET(dateET: string): string {
   return d.toISOString().slice(0, 10);
 }
 
+/** YYYY-MM-DD in America/New_York at instant `ms`. Pure (no clock read). */
+export function dateETAt(ms: number): string {
+  return new Intl.DateTimeFormat("en-CA", {
+    timeZone: "America/New_York",
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+  }).format(new Date(ms));
+}
+
+/** The calendar day after `dateET` (YYYY-MM-DD). Pure; throws on a malformed date. */
+export function nextDayET(dateET: string): string {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(dateET)) {
+    throw new TypeError(`nextDayET: expected YYYY-MM-DD, got ${JSON.stringify(dateET)}`);
+  }
+  const d = new Date(dateET + "T00:00:00Z");
+  d.setUTCDate(d.getUTCDate() + 1);
+  return d.toISOString().slice(0, 10);
+}
+
+/** Inverse of `getDailyNumber`: the ET date of daily #n (n >= 1). */
+export function dateETForDailyNumber(n: number): string {
+  const d = new Date(LAUNCH_DATE_ET + "T00:00:00Z");
+  d.setUTCDate(d.getUTCDate() + (n - 1));
+  return d.toISOString().slice(0, 10);
+}
+
+/**
+ * The UTC instant (ms) of 00:00 America/New_York on `dateET`. ET midnight
+ * is never inside a DST jump (those happen at 02:00), so it is unique: it
+ * is 04:00Z (EDT) or 05:00Z (EST).
+ */
+export function etMidnightUtcMs(dateET: string): number {
+  const base = Date.parse(dateET + "T00:00:00Z");
+  for (const offsetH of [4, 5]) {
+    const candidate = base + offsetH * 3_600_000;
+    const parts = new Intl.DateTimeFormat("en-GB", {
+      timeZone: "America/New_York",
+      hourCycle: "h23",
+      year: "numeric",
+      month: "2-digit",
+      day: "2-digit",
+      hour: "2-digit",
+      minute: "2-digit",
+    }).formatToParts(new Date(candidate));
+    const get = (t: string) => parts.find((p) => p.type === t)?.value;
+    if (
+      `${get("year")}-${get("month")}-${get("day")}` === dateET &&
+      get("hour") === "00" &&
+      get("minute") === "00"
+    ) {
+      return candidate;
+    }
+  }
+  throw new Error(`etMidnightUtcMs: no ET midnight found for ${dateET}`);
+}
+
 /** Days since launch, 1-indexed. */
 export function getDailyNumber(dateET?: string): number {
   const target = dateET ?? getTodayET();
@@ -266,6 +323,87 @@ export function applyDailyResult<P extends DailyProgress>(
     applied: true,
     outcome: firstPlay ? "first_play" : streakContinues ? "continued" : "gap_reset",
   };
+}
+
+/** Streak state just before a server credit; stored on the v2 lastResult. */
+export interface StreakSnapshot {
+  lastPlayedDateET: string | null;
+  currentStreak: number;
+}
+
+export type CreditOutcome = ApplyOutcome | "late_credit";
+
+/**
+ * Server-side streak credit for one completed day (spec §3 "Completion",
+ * §4.4). In-order days go through `applyDailyResult` unchanged.
+ *
+ * Out of order (`dayET` earlier than `lastPlayedDateET`): an attempt for day
+ * D finished inside the 15-minute grace after a later day was already
+ * credited. The legacy math would set the streak to 1 and rewind
+ * `lastPlayedDateET` to D (D1 review item 6). Instead the play is counted
+ * (played, distribution, history slot just before the newest entry) and
+ * `lastPlayedDateET` / `lastResult` never move backwards. The streak is
+ * rebuilt in calendar order when the newest result carries the
+ * `streakBefore` snapshot the server writes (so D-1, D+1, then late D gives
+ * the same streak as D-1, D, D+1); without a snapshot it is left as is.
+ *
+ * `applyDailyResult` itself is untouched, so the client (`recordResult`)
+ * stays identical to the legacy implementation.
+ */
+export function creditDailyResult<P extends DailyProgress>(
+  progress: P,
+  result: NonNullable<P["lastResult"]> & DayScore,
+  dayET: string,
+): { progress: P; applied: boolean; outcome: CreditOutcome } {
+  const last = progress.lastPlayedDateET;
+  if (last === null || dayET >= last) return applyDailyResult(progress, result, dayET);
+
+  const history =
+    progress.history.length > 0
+      ? [...progress.history.slice(1, -1), result.accuracy, progress.history[progress.history.length - 1]]
+      : [result.accuracy];
+  const distribution = { ...progress.distribution };
+  distribution[result.bucket] = (distribution[result.bucket] ?? 0) + 1;
+
+  let currentStreak = progress.currentStreak;
+  let bestStreak = progress.bestStreak;
+  const snap = streakBeforeOf(progress.lastResult, last);
+  if (snap && (snap.lastPlayedDateET === null || snap.lastPlayedDateET < dayET)) {
+    const atDay =
+      snap.lastPlayedDateET === null || snap.lastPlayedDateET === previousDayET(dayET)
+        ? snap.currentStreak + 1
+        : 1;
+    const atLast = previousDayET(last) === dayET ? atDay + 1 : 1;
+    currentStreak = atLast;
+    bestStreak = Math.max(bestStreak, atDay, atLast);
+  }
+
+  return {
+    progress: {
+      ...progress,
+      currentStreak,
+      bestStreak,
+      played: progress.played + 1,
+      history,
+      distribution,
+    },
+    applied: true,
+    outcome: "late_credit",
+  };
+}
+
+/** The `streakBefore` snapshot of a v2 lastResult credited on `lastDayET`, if valid. */
+function streakBeforeOf(lastResult: unknown, lastDayET: string): StreakSnapshot | null {
+  if (dailyResultVersion(lastResult) !== 2) return null;
+  const r = lastResult as { dateET?: unknown; streakBefore?: unknown };
+  if (r.dateET !== lastDayET) return null;
+  const s = r.streakBefore as Partial<StreakSnapshot> | undefined;
+  if (!s || typeof s !== "object") return null;
+  const lp = s.lastPlayedDateET;
+  const cs = s.currentStreak;
+  if (!(lp === null || (typeof lp === "string" && /^\d{4}-\d{2}-\d{2}$/.test(lp)))) return null;
+  if (typeof cs !== "number" || !Number.isInteger(cs) || cs < 0) return null;
+  return { lastPlayedDateET: lp, currentStreak: cs };
 }
 
 /**

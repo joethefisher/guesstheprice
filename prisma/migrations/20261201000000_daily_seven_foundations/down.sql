@@ -10,6 +10,9 @@
 --   * any "DailySet" row
 --   * any "Game" with "dailyNumber" or "playerKey" set
 --   * any "Game" with "totalRounds" NULL (endless free games)
+-- It also refuses while the D2 migration 20261202000000_daily_identity_check
+-- is applied: roll that one back first (its own down.sql), so
+-- _prisma_migrations never lists D2 without D1.
 -- Both tables are locked first, so no writer can add such a row between
 -- the check and the drops.
 
@@ -29,6 +32,9 @@ BEGIN
   SELECT count(*) INTO daily_sets  FROM "DailySet";
   SELECT count(*) INTO daily_games FROM "Game" WHERE "dailyNumber" IS NOT NULL OR "playerKey" IS NOT NULL;
   SELECT count(*) INTO null_rounds FROM "Game" WHERE "totalRounds" IS NULL;
+  IF EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'Game_daily_identity_check' AND conrelid = '"Game"'::regclass) THEN
+    RAISE EXCEPTION 'D1 rollback preflight failed: roll back 20261202000000_daily_identity_check first (prisma/migrations/20261202000000_daily_identity_check/down.sql). Nothing was changed.';
+  END IF;
   IF daily_sets > 0 OR daily_games > 0 OR null_rounds > 0 THEN
     RAISE EXCEPTION 'D1 rollback preflight failed: DailySet rows=%, daily Game rows=%, Game rows with NULL totalRounds=%. Nothing was changed. Roll back by unsetting DAILY7_START_NUMBER instead (spec 4.2 step 4).',
       daily_sets, daily_games, null_rounds;

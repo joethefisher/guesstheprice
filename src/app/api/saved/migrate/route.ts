@@ -3,6 +3,7 @@ import { z } from "zod";
 import { Prisma } from "@prisma/client";
 import { auth } from "@/lib/auth";
 import { prisma } from "@/lib/db";
+import { guardViewer, revealedDailyAnswers } from "@/lib/daily/guard";
 
 export const dynamic = "force-dynamic";
 
@@ -83,6 +84,24 @@ export async function POST(req: NextRequest) {
   const existingSet = new Set(existing.map((e) => e.listingId));
   const listingMap = new Map(listings.map((l) => [l.id, l.listPrice]));
 
+  // Answer-leak guard (daily-7 spec §8), same rule as POST /api/saved: a
+  // house in a playable daily set gets a price only if the caller's attempt
+  // revealed it. Null (no DB query) while the daily flags are unset.
+  let gate: Map<string, number | null> | null;
+  try {
+    const now = Date.now();
+    gate = await revealedDailyAnswers(
+      prisma,
+      userId,
+      items.filter((i) => i.guess != null).map((i) => i.listingId),
+      now,
+      process.env,
+      guardViewer(req, now),
+    );
+  } catch {
+    return NextResponse.json({ error: "migration failed" }, { status: 500 });
+  }
+
   let available = Math.max(0, MAX_SAVES_PER_USER - count);
   let migrated = 0;
   let skipped = 0;
@@ -105,7 +124,10 @@ export async function POST(req: NextRequest) {
     }
     available--;
     migrated++;
-    const hasScore = item.guess != null;
+    const gated = gate?.has(item.listingId) ?? false;
+    const revealed = gated ? (gate!.get(item.listingId) ?? null) : null;
+    const hasScore = item.guess != null && (!gated || revealed !== null);
+    const price = gated ? revealed : (listingMap.get(item.listingId) ?? null);
     ops.push(
       prisma.savedHome.create({
         data: {
@@ -114,7 +136,7 @@ export async function POST(req: NextRequest) {
           guess: hasScore ? item.guess : null,
           tier: hasScore ? item.tier : null,
           accuracy: hasScore ? item.accuracy : null,
-          actualPrice: hasScore ? (listingMap.get(item.listingId) ?? null) : null,
+          actualPrice: hasScore ? price : null,
           savedAt: new Date(item.savedAt),
         },
       })
