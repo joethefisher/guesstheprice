@@ -293,17 +293,29 @@ export interface DailyProgressRow {
   distribution: unknown;
 }
 
+/** Length of the `history` window (spec §4.4: 35 × accuracy, oldest→newest). */
+export const HISTORY_DAYS = 35;
+
 /**
  * Reads a persisted progress row into `DailyProgress`, tolerating legacy or
  * partial JSON: missing buckets become 0, extra numeric buckets are kept,
- * non-numeric history entries become null, a non-array history becomes [].
- * `lastResult` passes through untouched (readers branch on its version).
- * Pure; not wired into any route in D1.
+ * non-numeric history entries become null, and history is normalised to
+ * exactly `HISTORY_DAYS` entries (left-padded with null = "missed" when
+ * shorter, e.g. the DB default `[]`; only the newest 35 kept when longer;
+ * a non-array history becomes 35 nulls). `lastResult` passes through
+ * untouched (readers branch on its version). Pure; not wired into any
+ * route in D1.
  */
 export function progressFromRow(row: DailyProgressRow): DailyProgress<unknown> {
-  const history = Array.isArray(row.history)
-    ? row.history.map((v) => (typeof v === "number" && Number.isFinite(v) ? v : null))
+  const entries = Array.isArray(row.history)
+    ? row.history
+        .slice(-HISTORY_DAYS)
+        .map((v) => (typeof v === "number" && Number.isFinite(v) ? v : null))
     : [];
+  const history: (number | null)[] = [
+    ...Array<null>(HISTORY_DAYS - entries.length).fill(null),
+    ...entries,
+  ];
 
   const distribution = Object.fromEntries(ACCURACY_BUCKETS.map((b) => [b, 0])) as Record<
     AccuracyBucket,

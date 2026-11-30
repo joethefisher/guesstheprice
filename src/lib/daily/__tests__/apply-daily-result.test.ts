@@ -4,6 +4,7 @@ import {
   applyDailyResult,
   dailyResultVersion,
   getTodayET,
+  HISTORY_DAYS,
   previousDayET,
   progressFromRow,
   recordResult,
@@ -188,7 +189,7 @@ describe("legacy distribution / progress JSON (UserDailyProgress rows)", () => {
     expect(out.progress.distribution).toEqual({ "90+": 1, "<50": 1 });
   });
 
-  it("DB-default row (history [] and the default distribution) reads", () => {
+  it("DB-default row (history [] and the default distribution) reads as 35 missed days", () => {
     const progress = progressFromRow({
       lastPlayedDateET: null,
       lastResult: null,
@@ -204,11 +205,46 @@ describe("legacy distribution / progress JSON (UserDailyProgress rows)", () => {
       currentStreak: 0,
       bestStreak: 0,
       played: 0,
-      history: [],
+      history: Array(35).fill(null),
       distribution: EMPTY_DIST,
     });
     const out = applyDailyResult(progress, { accuracy: 90, bucket: "90+" as const }, TODAY);
-    expect(out.progress).toMatchObject({ currentStreak: 1, played: 1, history: [90] });
+    expect(out.progress).toMatchObject({ currentStreak: 1, played: 1 });
+    expect(out.progress.history).toEqual([...Array(34).fill(null), 90]);
+  });
+
+  it("history is normalised to exactly 35 entries, oldest→newest (spec §4.4)", () => {
+    const base = {
+      lastPlayedDateET: YESTERDAY,
+      lastResult: null,
+      currentStreak: 2,
+      bestStreak: 2,
+      played: 2,
+      distribution: EMPTY_DIST,
+    };
+    expect(HISTORY_DAYS).toBe(35);
+
+    // Short legacy history: left-padded with null (= missed), newest stays last.
+    const short = progressFromRow({ ...base, history: [70, 88] });
+    expect(short.history).toHaveLength(35);
+    expect(short.history).toEqual([...Array(33).fill(null), 70, 88]);
+
+    // Exactly 35: unchanged.
+    const full = Array.from({ length: 35 }, (_, i) => i);
+    expect(progressFromRow({ ...base, history: full }).history).toEqual(full);
+
+    // Longer than 35: only the newest 35 are kept.
+    const long = Array.from({ length: 40 }, (_, i) => i);
+    expect(progressFromRow({ ...base, history: long }).history).toEqual(long.slice(-35));
+
+    // Non-array / missing history: 35 missed days.
+    expect(progressFromRow({ ...base, history: "nope" }).history).toEqual(Array(35).fill(null));
+    expect(progressFromRow({ ...base, history: undefined }).history).toEqual(Array(35).fill(null));
+
+    // The window stays 35 wide through an update.
+    const out = applyDailyResult(short, { accuracy: 61, bucket: "60" as const }, TODAY);
+    expect(out.progress.history).toHaveLength(35);
+    expect(out.progress.history.slice(-3)).toEqual([70, 88, 61]);
   });
 
   it("junk JSON is coerced, never thrown on", () => {
@@ -221,10 +257,12 @@ describe("legacy distribution / progress JSON (UserDailyProgress rows)", () => {
       history: [50, "x", null, Number.NaN, 61],
       distribution: { "90+": "3", "80": 2, extra: 4 },
     });
-    expect(progress.history).toEqual([50, null, null, null, 61]);
+    expect(progress.history).toEqual([...Array(30).fill(null), 50, null, null, null, 61]);
     expect(progress.distribution).toEqual({ ...EMPTY_DIST, "80": 2, extra: 4 });
     expect(dailyResultVersion(progress.lastResult)).toBeNull();
-    expect(progressFromRow({ ...progress, history: "nope", distribution: null }).history).toEqual([]);
+    expect(progressFromRow({ ...progress, history: "nope", distribution: null }).history).toEqual(
+      Array(35).fill(null),
+    );
   });
 
   it("dailyResultVersion branches on v", () => {
