@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
 import Link from "next/link";
+import { SiteHeader } from "@/components/SiteHeader";
 
 export const metadata: Metadata = {
   title: "FAQ | Guess the Price",
@@ -22,11 +23,11 @@ const faqs = [
   },
   {
     q: "Where does the price come from?",
-    a: "The list price (the seller's asking price) on the for-sale listing, as captured when we ingested it. It is not a sold price — these homes were on the market, and the eventual sale price may differ. Some listings have been repriced since; the price we score against is the one our ingest captured.",
+    a: "The list price (the seller's asking price) on the for-sale listing, as captured when we ingested it. It is not a sold price. These homes were on the market, and the eventual sale price may differ. Some listings have been repriced since; the price we score against is the one our ingest captured.",
   },
   {
     q: "Why are some markets shown more than others?",
-    a: "Our target-markets list is tier-weighted — top metros (NYC, LA, Chicago, Houston) appear more often than secondary cities (Buffalo, Tulsa, Des Moines). That keeps the daily round recognizable for most players while still introducing markets people haven't seen.",
+    a: "Our target-markets list is tier-weighted: top metros (NYC, LA, Chicago, Houston) appear more often than secondary cities (Buffalo, Tulsa, Des Moines). That keeps the daily round recognizable for most players while still introducing markets people haven't seen.",
   },
   {
     q: "Can I see my past guesses?",
@@ -38,11 +39,11 @@ const faqs = [
   },
   {
     q: "Does it work on mobile?",
-    a: "Yes — the game is built mobile-first, with photo carousel + price slider designed for touch. Daily mode is especially mobile-friendly: one round, share the result, done.",
+    a: "Yes. The game is built mobile-first, with photo carousel + price slider designed for touch. Daily mode is especially mobile-friendly: one round, share the result, done.",
   },
   {
     q: "How do you decide who's at the top of the leaderboard?",
-    a: "Two leaderboards. High Scores ranks players by their best single-round accuracy. Streaks ranks by consecutive days of daily play. Both reset never — they're cumulative.",
+    a: "Two leaderboards. High Scores ranks players by their best single-round accuracy. Streaks ranks by consecutive days of daily play. Neither ever resets; they're cumulative.",
   },
   {
     q: "Why is the address hidden until I guess?",
@@ -50,7 +51,7 @@ const faqs = [
   },
   {
     q: "Will you add more cities / countries?",
-    a: "More US cities, yes — the target-markets list grows as we expand. International markets are not currently planned; Realtor.com's coverage is US-only, and other data sources have their own quirks we'd need to handle separately.",
+    a: "More US cities, yes: the target-markets list grows as we expand. International markets are not currently planned; Realtor.com's coverage is US-only, and other data sources have their own quirks we'd need to handle separately.",
   },
   {
     q: "I'd guess better if I could see when it last sold and for how much",
@@ -75,7 +76,9 @@ const faqSchema = {
 
 export default function FaqPage() {
   return (
-    <main className="mx-auto max-w-2xl px-6 py-16">
+    <>
+    <SiteHeader />
+    <main className="mx-auto max-w-2xl px-6 pb-16 pt-8 md:pt-12">
       <script
         type="application/ld+json"
         dangerouslySetInnerHTML={{ __html: JSON.stringify(faqSchema) }}
@@ -104,5 +107,6 @@ export default function FaqPage() {
         </p>
       </div>
     </main>
+    </>
   );
 }

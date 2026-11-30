@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
 import Link from "next/link";
+import { SiteHeader } from "@/components/SiteHeader";
 import {
   citySlug,
   stateSlug,
@@ -38,7 +39,9 @@ export default async function CitiesIndexPage() {
   });
 
   return (
-    <main className="mx-auto max-w-4xl px-6 py-16">
+    <>
+    <SiteHeader />
+    <main className="mx-auto max-w-4xl px-6 pb-16 pt-8 md:pt-12">
       <h1 className="display text-4xl text-ink mb-3">Cities</h1>
       <p className="text-ink-mute text-base mb-10 max-w-2xl">
         Each city below has its own dataset of real homes you can guess. Listing
@@ -72,13 +75,14 @@ export default async function CitiesIndexPage() {
       </ul>
 
       <p className="text-ink-mute text-sm mt-12">
-        Not seeing a city you want? Listings are ingested from Realtor.com — see{" "}
+        Not seeing a city you want? Listings are ingested from Realtor.com. See{" "}
         <Link href="/methodology" className="underline">
           methodology
         </Link>{" "}
         for how market coverage is decided.
       </p>
     </main>
+    </>
   );
 }
 

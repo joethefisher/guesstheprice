@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
 import Link from "next/link";
+import { SiteHeader } from "@/components/SiteHeader";
 
 export const metadata: Metadata = {
   title: "About | Guess the Price",
@@ -41,7 +42,9 @@ const articleSchema = {
 
 export default function AboutPage() {
   return (
-    <main className="mx-auto max-w-2xl px-6 py-16">
+    <>
+    <SiteHeader />
+    <main className="mx-auto max-w-2xl px-6 pb-16 pt-8 md:pt-12">
       <script
         type="application/ld+json"
         dangerouslySetInnerHTML={{ __html: JSON.stringify(articleSchema) }}
@@ -51,8 +54,8 @@ export default function AboutPage() {
       <div className="space-y-6 text-ink text-base leading-relaxed">
         <p>
           Guess the Price is a game about real homes. Every round shows you photos of an
-          actual listing — a real address, a real square footage, a real bedroom
-          count — and asks the only question that ever matters in real estate:
+          actual listing (a real address, a real square footage, a real bedroom
+          count) and asks the only question that ever matters in real estate:
           how much.
         </p>
 
@@ -69,7 +72,7 @@ export default function AboutPage() {
           with, and the prices are completely opaque until you&apos;ve looked at
           the market in a specific area for months. Other sites show you data;
           Guess the Price asks you to calibrate against it. A few rounds in, you start
-          noticing what actually moves prices — lot size, year built, what
+          noticing what actually moves prices: lot size, year built, what
           counts as a &quot;walkable&quot; neighborhood in different cities.
         </p>
 
@@ -84,7 +87,7 @@ export default function AboutPage() {
           </a>
           , an engineer working in marketing systems at Notion. Same author
           behind F1 Oracle, a Formula 1 betting model. Both are projects in
-          public — built honestly, shipped, and iterated on.
+          public: built honestly, shipped, and iterated on.
         </p>
 
         <h2 className="display text-2xl text-ink mt-12 mb-4">Get started</h2>
@@ -95,8 +98,8 @@ export default function AboutPage() {
             className="text-ink underline underline-offset-2 hover:text-muted"
           >
             today&apos;s daily round
-          </Link>{" "}
-          — one house, one guess, scoring tied to a streak you can share. Or
+          </Link>
+          : one house, one guess, scoring tied to a streak you can share. Or
           jump straight into{" "}
           <Link
             href="/play"
@@ -124,5 +127,6 @@ export default function AboutPage() {
         </p>
       </div>
     </main>
+    </>
   );
 }

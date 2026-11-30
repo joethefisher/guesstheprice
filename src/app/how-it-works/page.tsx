@@ -1,15 +1,16 @@
 import type { Metadata } from "next";
 import Link from "next/link";
+import { SiteHeader } from "@/components/SiteHeader";
 
 export const metadata: Metadata = {
   title: "How it works | Guess the Price",
   description:
-    "How to play Guess the Price: round structure, scoring, accuracy buckets, daily streak, and the difference between Daily and Practice modes.",
+    "How to play Guess the Price: round structure, scoring, the result tiers, daily streak, and the difference between Daily and Practice modes.",
   alternates: { canonical: "/how-it-works" },
   openGraph: {
     title: "How Guess the Price works",
     description:
-      "Round structure, scoring, accuracy buckets, and what makes a good guess.",
+      "Round structure, scoring, the result tiers, and what makes a good guess.",
     url: "/how-it-works",
     type: "website",
   },
@@ -20,7 +21,7 @@ const articleSchema = {
   "@type": "Article",
   headline: "How Guess the Price works",
   description:
-    "Round structure, scoring, accuracy buckets, daily streak, practice mode.",
+    "Round structure, scoring, result tiers, daily streak, practice mode.",
   url: "https://guesstheprice.ai/how-it-works",
   author: {
     "@type": "Person",
@@ -38,7 +39,9 @@ const articleSchema = {
 
 export default function HowItWorksPage() {
   return (
-    <main className="mx-auto max-w-2xl px-6 py-16">
+    <>
+    <SiteHeader />
+    <main className="mx-auto max-w-2xl px-6 pb-16 pt-8 md:pt-12">
       <script
         type="application/ld+json"
         dangerouslySetInnerHTML={{ __html: JSON.stringify(articleSchema) }}
@@ -60,31 +63,29 @@ export default function HowItWorksPage() {
         <section>
           <h2 className="display text-2xl text-ink mb-3">Scoring</h2>
           <p>
-            We compare your guess to the actual list price and score it as an
-            accuracy percentage. The closer you are, the higher your score.
-            Accuracy gets bucketed into bands you&apos;ll see across leaderboards
-            and shareable results:
+            We compare your guess to the actual list price. Your score is 100
+            minus how far off you were, in percent: a guess 12% off scores 88.
+            Anything 100% off or more scores zero. After the reveal, a tier
+            hangs under the sign, and the same tier colours your shared result:
           </p>
           <ul className="list-disc list-inside ml-2 mt-3 space-y-1 text-ink-soft">
             <li>
-              <strong>90%+</strong> — bullseye. You&apos;ve seen this market.
+              <strong>Bullseye</strong>: within 2% of the price. You&apos;ve
+              seen this market.
             </li>
             <li>
-              <strong>80–89%</strong> — strong. Right neighborhood, slightly off
-              on a detail.
+              <strong>Nailed it</strong>: within 5%.
             </li>
             <li>
-              <strong>70–79%</strong> — decent. You&apos;d be in the right
-              ballpark on a buyer call.
+              <strong>Close</strong>: within 15%. Right neighborhood, slightly
+              off on a detail.
             </li>
             <li>
-              <strong>60–69%</strong> — getting warmer.
+              <strong>Ballpark</strong>: within 30%.
             </li>
             <li>
-              <strong>50–59%</strong> — coin-flip territory.
-            </li>
-            <li>
-              <strong>Under 50%</strong> — your model needs an update.
+              <strong>Way off</strong>: more than 30% away. Your model needs an
+              update.
             </li>
           </ul>
         </section>
@@ -92,10 +93,11 @@ export default function HowItWorksPage() {
         <section>
           <h2 className="display text-2xl text-ink mb-3">Daily vs. Practice</h2>
           <p>
-            <strong>Daily mode</strong> gives every player the same house at
-            midnight UTC. Your score and the bucket you landed in go into a
-            global leaderboard, and consecutive days of play build a streak you
-            can share with the day-by-day emoji grid.
+            <strong>Daily mode</strong> gives every player the same house. A
+            new one drops at midnight Eastern. You get one guess, and
+            consecutive days of play build a streak you can share as a row of
+            coloured squares, one per day: yellow for a bullseye, green for
+            close, and a plain square for a miss.
           </p>
           <p className="mt-3">
             <strong>Practice mode</strong> is unlimited rounds with no
@@ -145,5 +147,6 @@ export default function HowItWorksPage() {
         </p>
       </div>
     </main>
+    </>
   );
 }

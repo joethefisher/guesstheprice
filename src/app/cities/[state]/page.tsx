@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";
+import { SiteHeader } from "@/components/SiteHeader";
 import {
   citySlug,
   stateSlug,
@@ -89,7 +90,9 @@ export default async function StatePage({ params }: Props) {
   };
 
   return (
-    <main className="mx-auto max-w-3xl px-6 py-16">
+    <>
+    <SiteHeader />
+    <main className="mx-auto max-w-3xl px-6 pb-16 pt-8 md:pt-12">
       <script
         type="application/ld+json"
         dangerouslySetInnerHTML={{ __html: JSON.stringify(breadcrumbSchema) }}
@@ -145,5 +148,6 @@ export default async function StatePage({ params }: Props) {
         .
       </p>
     </main>
+    </>
   );
 }

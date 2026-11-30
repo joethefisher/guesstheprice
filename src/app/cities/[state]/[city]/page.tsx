@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";
+import { SiteHeader } from "@/components/SiteHeader";
 import {
   citySlug,
   stateSlug,
@@ -107,7 +108,9 @@ export default async function CityPage({ params }: Props) {
   const medianSqftStr = formatSqft(stats.medianSqft);
 
   return (
-    <main className="mx-auto max-w-3xl px-6 py-16">
+    <>
+    <SiteHeader />
+    <main className="mx-auto max-w-3xl px-6 pb-16 pt-8 md:pt-12">
       <script
         type="application/ld+json"
         dangerouslySetInnerHTML={{ __html: JSON.stringify(breadcrumbSchema) }}
@@ -179,7 +182,7 @@ export default async function CityPage({ params }: Props) {
         <section className="mb-10 border-y border-rule py-6">
           <p className="text-ink-soft">
             We&apos;re still building our {identity.city} dataset. Practice mode
-            covers all our active markets — including upcoming {identity.city}
+            covers all our active markets, including upcoming {identity.city}
             listings as they come online.
           </p>
         </section>
@@ -221,6 +224,7 @@ export default async function CityPage({ params }: Props) {
         .
       </p>
     </main>
+    </>
   );
 }
 

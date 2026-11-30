@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
 import Link from "next/link";
+import { SiteHeader } from "@/components/SiteHeader";
 
 export const metadata: Metadata = {
   title: "Methodology | Guess the Price",
@@ -38,7 +39,9 @@ const articleSchema = {
 
 export default function MethodologyPage() {
   return (
-    <main className="mx-auto max-w-2xl px-6 py-16">
+    <>
+    <SiteHeader />
+    <main className="mx-auto max-w-2xl px-6 pb-16 pt-8 md:pt-12">
       <script
         type="application/ld+json"
         dangerouslySetInnerHTML={{ __html: JSON.stringify(articleSchema) }}
@@ -67,26 +70,26 @@ export default function MethodologyPage() {
           </p>
           <ol className="list-decimal list-inside ml-2 mt-3 space-y-1 text-ink-soft">
             <li>
-              <strong>Plan</strong> — pick which markets to query, how many homes
+              <strong>Plan</strong>: pick which markets to query, how many homes
               from each.
             </li>
             <li>
-              <strong>Fetch</strong> — pull raw listing JSON from the source API,
+              <strong>Fetch</strong>: pull raw listing JSON from the source API,
               cache to R2.
             </li>
             <li>
-              <strong>Normalize</strong> — parse fields, validate addresses,
+              <strong>Normalize</strong>: parse fields, validate addresses,
               compute neighborhood from coordinates where missing.
             </li>
             <li>
-              <strong>Persist</strong> — write to Postgres only the listings
+              <strong>Persist</strong>: write to Postgres only the listings
               that pass a quality gate (has photos, has a valid price, has a
               parseable address).
             </li>
           </ol>
           <p className="mt-3">
             The staged design means a failure at one step doesn&apos;t corrupt
-            the database — bad data fails at normalize and never makes it to
+            the database. Bad data fails at normalize and never makes it to
             the gameable pool.
           </p>
         </section>
@@ -97,9 +100,9 @@ export default function MethodologyPage() {
             Our target-markets list weights cities by tier. Top metros (NYC,
             LA, Chicago, Houston, Dallas, Miami, Atlanta, Boston, Seattle,
             Washington DC, Denver, Phoenix, Philadelphia, San Francisco) are
-            weighted 1.0 — they show up most often. Secondary cities (Buffalo,
+            weighted 1.0, so they show up most often. Secondary cities (Buffalo,
             Memphis, Tulsa, Birmingham, Des Moines, Columbus, Pittsburgh, etc.)
-            are weighted 0.4–0.6 — they show up sometimes, which keeps the
+            are weighted 0.4 to 0.6, so they show up sometimes, which keeps the
             game from feeling like only the same five cities.
           </p>
           <p className="mt-3">
@@ -119,17 +122,17 @@ export default function MethodologyPage() {
             the actual price, clamped to [0, 1] and reported as a percentage.
             A guess of $850k on a $1M home scores 85% accuracy. A guess of $400k
             on a $1M home scores 40%. Guesses above or below the actual price
-            are symmetric — we don&apos;t penalize over-guesses more than
+            are symmetric: we don&apos;t penalize over-guesses more than
             under-guesses.
           </p>
           <p className="mt-3">
-            The accuracy gets binned into the buckets you see on the result
-            screen and the leaderboard. The bucket cutoffs are 90/80/70/60/50;
-            see{" "}
+            Each guess also lands in a tier, shown on the sign after the reveal
+            and in your shared result. The cutoffs are 2%, 5%, 15% and 30% off
+            the price; see{" "}
             <Link href="/how-it-works" className="text-ink underline">
               How it works
             </Link>{" "}
-            for the bucket labels.
+            for the tier names.
           </p>
         </section>
 
@@ -137,7 +140,7 @@ export default function MethodologyPage() {
           <h2 className="display text-2xl text-ink mb-3">Address redaction</h2>
           <p>
             The full street address is never displayed until you submit a guess.
-            On the play screen you see neighborhood + city + state — enough to
+            On the play screen you see the city and state, which is enough to
             calibrate against the market, not enough to look up the listing
             directly. After your guess, the reveal screen shows the address and the
             list price you were scored against.
@@ -168,5 +171,6 @@ export default function MethodologyPage() {
         </p>
       </div>
     </main>
+    </>
   );
 }
