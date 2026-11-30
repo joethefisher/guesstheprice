@@ -3,7 +3,9 @@ import fixtures from "../fixtures/listings.json";
 import { createState, nextAlarm, reduce, type Effect, type EngineEvent, type EngineState } from "../src/engine";
 import { DealResponse, FixtureDealer, type Deal, type DealRequest, type FixtureHouse } from "../src/dealer";
 import type { ClientMsg, ServerMsg, Settings } from "../src/protocol";
-import type { CtxLike, StorageLike, WsLike } from "../src/shell";
+import type { CtxLike, OpenHouseShell, StorageLike, WsLike } from "../src/shell";
+import type { Refusal } from "../src/refusal";
+import type { Player } from "../src/ticket";
 
 export const HOUSES = fixtures as FixtureHouse[];
 export const T0 = Date.UTC(2026, 10, 29, 20, 0, 0);
@@ -186,6 +188,18 @@ export class FakeWs implements WsLike {
     this.closedWith ??= { code };
     this.gone = true;
   }
+  /** The object refused this connect before accepting it (review 5): set when it did. */
+  refused: Refusal | null = null;
+  /**
+   * What the client sees of a refusal: the Worker's own socket sends the refusal's frames and
+   * closes. The object never accepted this one, so it is not listed and delivers nothing.
+   */
+  refuse(r: Refusal): void {
+    this.refused = r;
+    for (const f of r.frames) this.sent.push(JSON.stringify(f));
+    this.closedWith = { code: r.code, reason: r.reason };
+    this.gone = true;
+  }
   serializeAttachment(v: unknown): void {
     this.att = structuredClone(v);
   }
@@ -262,6 +276,17 @@ export class FakeCtx implements CtxLike {
 }
 
 export class AbortedError extends Error {}
+
+/**
+ * One upgrade as index.ts + router.ts run it: the shell accepts the socket, or refuses before
+ * accepting it and the Worker answers on its own socket (FakeWs.refuse). Works against a shell
+ * whose connect() returns nothing too (the code before review 5: accept, then close).
+ */
+export async function connectWs(shell: OpenHouseShell, ws: FakeWs, player: Player, acceptNew: boolean, ipb?: string): Promise<Refusal | null> {
+  const r = (await shell.connect(ws, player, acceptNew, ipb)) ?? null;
+  if (r) ws.refuse(r);
+  return r;
+}
 
 export function fixtureDealer(opts: { failDeals?: number; failResults?: number } = {}): FixtureDealer {
   let x = 42;

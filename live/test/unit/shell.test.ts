@@ -4,7 +4,7 @@
  * calls, strikes and the per-connection rate limit.
  */
 import { describe, expect, it } from "vitest";
-import { FakeCtx, FakeWs, T0, fixtureDealer } from "../helpers";
+import { FakeCtx, FakeWs, T0, connectWs, fixtureDealer } from "../helpers";
 import { OpenHouseShell, type ShellDeps } from "../../src/shell";
 import { CLOSE, COUNTDOWN_MS, IDLE_EXPIRE_MS, type ClientMsg } from "../../src/protocol";
 import type { Player } from "../../src/ticket";
@@ -29,7 +29,7 @@ function rig(opts: { dealer?: Dealer; persistResults?: boolean; hardTripped?: ()
   const player = (pk: string, name: string, host = false): Player => ({ code: "K7Q4XM", pk, name, si: pk.startsWith("u:"), host });
   const join = async (pk: string, name: string, host = false, acceptNew = true) => {
     const ws = new FakeWs();
-    await shell.connect(ws, player(pk, name, host), acceptNew);
+    await connectWs(shell, ws, player(pk, name, host), acceptNew);
     return ws;
   };
   const send = (ws: FakeWs, m: ClientMsg | string) => shell.message(ws, typeof m === "string" ? m : JSON.stringify(m));
@@ -271,9 +271,9 @@ describe("shell: storage, alarm, dealer", () => {
       ipOver: (ipb) => over && ipb === "abcde",
     });
     const a = new FakeWs();
-    await shell.connect(a, { code: "K7Q4XM", pk: "u:host", name: "Avery", si: true, host: true }, true, "abcde");
+    await connectWs(shell, a, { code: "K7Q4XM", pk: "u:host", name: "Avery", si: true, host: true }, true, "abcde");
     const b = new FakeWs();
-    await shell.connect(b, { code: "K7Q4XM", pk: "a:b", name: "Blake", si: false, host: false }, true, "12345");
+    await connectWs(shell, b, { code: "K7Q4XM", pk: "a:b", name: "Blake", si: false, host: false }, true, "12345");
     await shell.message(a, JSON.stringify({ type: "rename", name: "Avery B" }));
     expect(charged.get("abcde")).toBeGreaterThan(2); // its connect's rows + its rename's row + 1/20
     expect(charged.get("12345")).toBeGreaterThan(0.99);

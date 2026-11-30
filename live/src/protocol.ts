@@ -54,6 +54,27 @@ export const WRITE_TYPES: ReadonlySet<string> = new Set(["set_settings", "set_te
 export const HEARTBEAT = "h";
 export const HEARTBEAT_MS = 20_000;
 export const STALE_MS = 60_000;
+/**
+ * A wake that finds players storage has online but without a socket (the object was reset, or the
+ * worker restarted: every socket cut, no close events) holds the round's EARLY reveal this long, so
+ * they can reconnect and guess (review 5). partysocket's first retry comes after 1-5 s. The round
+ * timer still ends the round on time, and an untimed round still has the host's `reveal_now`.
+ * A player back after it, with the round still running, has forfeited the early reveal: see
+ * RECONNECT_MAX_DELAY_MS, which the client's reconnect backoff must respect.
+ */
+export const RESUME_GRACE_MS = 10_000;
+/**
+ * CLIENT CONTRACT (P3, PR #21): the longest the Open House client may wait between two reconnect
+ * attempts after its socket is cut (partysocket `maxReconnectionDelay`, and `minReconnectionDelay`
+ * no higher). partysocket's default cap is 10 s = RESUME_GRACE_MS: a player whose retry lands
+ * 10.3 s after a reset has forfeited a round with 30+ s left (PR #20 review, MINOR 2). At 4 s, a
+ * first retry that fails (the object still restarting) and a second one both land inside the grace
+ * with time for the handshake: 2 x 4 s + 1.5 s < 10 s, from the cut, and the grace runs from the
+ * first player's return, later still (test/unit/reset.test.ts "the client contract" holds it).
+ */
+export const RECONNECT_MAX_DELAY_MS = 4_000;
+/** What a reconnect itself may take (DNS, TLS, the upgrade, the object's wake), on top of the waits. */
+export const RECONNECT_HANDSHAKE_MS = 1_500;
 /** A deal that hasn't landed by then (e.g. the object restarted mid-call) counts as failed. */
 export const DEAL_DEADLINE_MS = 20_000;
 /** A results call with no outcome by then (e.g. a restart mid-call) is retried. */

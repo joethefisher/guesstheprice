@@ -28,9 +28,20 @@
  *    resets itself (ctx.abort(), docs: "immediately resets a Durable Object"; verified on workerd:
  *    every socket is cut, the zombie's TCP included) after barring the offender here for BAR_MS.
  *    State is already stored (the presence invariant), so the reset loses nothing but sockets;
- *    the other players reconnect.
+ *    the other players reconnect (and a round in play waits for them: engine RESUME_GRACE_MS).
+ *    Their reconnects are the offender's doing: RESET_RESERVE_PER_SOCKET is reserved on its IP
+ *    bucket for each socket the reset cuts. One reset and one reserve per instance, the reserve
+ *    reaches the fuse before the abort, and the flushes the abort cuts leave the isolate's drain
+ *    state with it, so every later reset does the same (lateFrame: `resetting`, flushFuse,
+ *    abandonFuse).
+ *  - Refused connects never get a socket here (review 5): connect() decides every refusal (taking
+ *    a break, unknown open house, barred, kicked, full, ended) BEFORE ctx.acceptWebSocket and
+ *    returns it; index.ts answers it as a plain HTTP response and the Worker closes the client's
+ *    socket itself (refusal.ts). A barred client used to be accepted, closed 4029, and its late
+ *    frames reset the object again: the bar renewed itself and stopped nothing.
  */
-import { createState, nextAlarm, persistable, reduce, restore, type Effect, type EngineEvent, type EngineState } from "./engine";
+import { createState, nextAlarm, persistable, reduce, restore, type Effect, type EngineEvent, type EngineState, type Step } from "./engine";
+import type { Refusal } from "./refusal";
 import { CLOSE, HEARTBEAT, MSG_BURST, MSG_PER_S, STALE_MS, STRIKES_MAX, WRITE_BURST, WRITE_PER_S, WRITE_TYPES, parseClientFrame, type ServerMsg } from "./protocol";
 import type { Dealer } from "./dealer";
 import type { Player } from "./ticket";
@@ -87,6 +98,18 @@ export interface ShellDeps {
   hardTripped?(): Promise<boolean>;
   /** This address has spent its daily share (fuse.ts IP_DAILY_SHARE): its sockets are closed (4029). */
   ipOver?(ipBucket: string): boolean;
+  /**
+   * Before ctx.abort(): wait until everything this isolate batched for the fuse has reached it (the
+   * flushes in flight, then the rest). The abort cuts any fetch still in flight, and the batch it
+   * carried is gone. Resolves true when it all arrived, false when the fuse couldn't be reached.
+   */
+  flushFuse?(): Promise<boolean | void>;
+  /**
+   * Right before ctx.abort(): the fuse flushes this instance started and still in flight are about
+   * to be cut, and would never settle. The isolate's batch forgets them and takes their units back
+   * (fuse.ts FuseClient.abandon), so the next reset in this isolate doesn't wait on them.
+   */
+  abandonFuse?(): void;
   log?(event: string, data?: Record<string, unknown>): void;
 }
 
@@ -133,6 +156,15 @@ export const BAR_MS = 10 * 60_000;
  * may have stopped connecting; reserved now, they count against its share the day they are made.
  */
 export const NEW_HOUSE_RESERVE = 8;
+/**
+ * Reserved on the offender's IP bucket (only: FuseClient.reserve) for every other socket a reset
+ * cuts: that player's reconnect (its Worker request and Durable Object request, and the row its
+ * return writes: 3 units, measured in reset.test.ts), billed to that player's own address. Without
+ * it a reset externalized its cost: one address could spend the day on other players' buckets.
+ */
+export const RESET_RESERVE_PER_SOCKET = 3;
+
+const BREAK: Refusal = { code: CLOSE.break, reason: "taking a break", frames: [{ type: "error", code: "break", message: "Open House is taking a break. Try again later." }] };
 
 export class OpenHouseShell {
   state: EngineState | null = null;
@@ -152,6 +184,12 @@ export class OpenHouseShell {
   private pending = new Set<Promise<void>>();
   /** Serializes dispatches across awaits so effects and storage stay in event order. */
   private queue: Promise<void> = Promise.resolve();
+  /**
+   * This instance is resetting itself (lateFrame): set synchronously when the reset is decided,
+   * before its first await, and never cleared (the abort drops the instance). Every late frame
+   * delivered meanwhile returns at once: one reset, one reserve (PR #20 review, MAJOR 1).
+   */
+  private resetting = false;
 
   constructor(readonly ctx: CtxLike, readonly deps: ShellDeps) {}
 
@@ -223,8 +261,22 @@ export class OpenHouseShell {
    * A frame from a socket the shell already closed: never applied. Its peer is ignoring the Close
    * frame and every frame is still billed (1/20 unit), so after LATE_MAX the object bars it here
    * and resets itself, which is the only way workerd cuts one socket's TCP.
+   *
+   * Exactly one reset and one reserve per instance (PR #20 review, MAJOR 1). The reset awaits the
+   * bar's write and the fuse, and workerd delivers more frames meanwhile (a zombie sends them as
+   * fast as TCP takes them): each used to reserve again, and one finding the fuse batch already
+   * handed to a flush aborted at once, cutting that flush and losing the reserve. Now the reset is
+   * decided synchronously (`resetting`, before any await) and every later late frame returns; and
+   * the abort waits for the reserve to REACH the fuse object (flushFuse: the flushes in flight,
+   * then the rest), so an abort can't cut it.
+   *
+   * The fuse batch is the isolate's and outlives this instance (PR #20 review 2): the flushes the
+   * burst starts during that wait are cut by the abort and never settle, and the next reset in the
+   * isolate used to wait on them, fail at once ("unreachable") and abort, cutting its own reserve.
+   * abandonFuse, right before the abort, takes them out of the drain state and their units back.
    */
   private async lateFrame(ws: WsLike, a: Attachment & { closing: NonNullable<Attachment["closing"]> }): Promise<void> {
+    if (this.resetting) return;
     a.closing.late++;
     try {
       ws.serializeAttachment(a);
@@ -232,20 +284,38 @@ export class OpenHouseShell {
       /* gone */
     }
     if (a.closing.late < LATE_MAX || !this.ctx.abort) return;
+    this.resetting = true;
     const now = this.deps.now();
     const key = a.pk ?? (a.pid ? this.state?.players.find((p) => p.id === a.pid)?.key : undefined);
-    this.deps.log?.("closed_socket_kept_sending", { code: a.closing.code, late: a.closing.late, since: now - a.closing.at });
-    await this.serial(async () => {
-      if (!this.state || this.state.expired) return;
-      const bar: Record<string, number> = {};
-      for (const [k, until] of Object.entries(this.state.shell?.bar ?? {})) if (until > now) bar[k] = until;
-      if (key) bar[`k:${key}`] = now + BAR_MS;
-      if (a.ipb) bar[`i:${a.ipb}`] = now + BAR_MS;
-      this.state = { ...this.state, shell: { ...this.state.shell, bar } };
-      await this.persist(a.ipb);
-    });
-    await this.ctx.storage.sync?.();
-    this.ctx.abort?.("a closed socket kept sending");
+    // every other socket the reset cuts comes back: charged to the offender's share now
+    const cut = this.ctx.getWebSockets().filter((w) => w !== ws && !readAtt(w)?.closing).length;
+    const reserved = a.ipb ? RESET_RESERVE_PER_SOCKET * cut : 0;
+    this.deps.log?.("closed_socket_kept_sending", { code: a.closing.code, late: a.closing.late, since: now - a.closing.at, cut, reserved });
+    if (reserved) this.deps.reserve?.(reserved, a.ipb!);
+    try {
+      await this.serial(async () => {
+        if (!this.state || this.state.expired) return;
+        const bar: Record<string, number> = {};
+        for (const [k, until] of Object.entries(this.state.shell?.bar ?? {})) if (until > now) bar[k] = until;
+        if (key) bar[`k:${key}`] = now + BAR_MS;
+        if (a.ipb) bar[`i:${a.ipb}`] = now + BAR_MS;
+        this.state = { ...this.state, shell: { ...this.state.shell, bar } };
+        await this.persist(a.ipb);
+      });
+      await this.ctx.storage.sync?.();
+      const delivered = await this.deps.flushFuse?.();
+      this.deps.log?.("reset", { reserved, fuse: delivered === undefined ? "none" : delivered ? "delivered" : "unreachable" });
+    } finally {
+      // the flushes the burst started meanwhile are cut by the abort: out of the isolate's drain
+      // state first (PR #20 review 2), or every later reset in this isolate waits on them
+      try {
+        this.deps.abandonFuse?.();
+      } catch {
+        /* never in the way of the reset */
+      }
+      // whatever failed above, the zombie is cut: the bar or the reserve may be missing, never the reset
+      this.ctx.abort?.("a closed socket kept sending");
+    }
   }
 
   /**
@@ -260,39 +330,50 @@ export class OpenHouseShell {
     return !!ipb && (bar[`i:${ipb}`] ?? 0) > now && !this.state!.players.some((p) => p.key === key);
   }
 
-  /** A socket the worker already authenticated (ticket checked, code matched). */
-  async connect(ws: WsLike, player: Player, acceptNew: boolean, ipb?: string): Promise<void> {
+  /**
+   * A socket the worker already authenticated (ticket checked, code matched). Every refusal is
+   * decided BEFORE the socket is accepted (review 5) and returned instead: the socket is then never
+   * accepted here, so nothing its client sends can reach this object (index.ts answers the upgrade
+   * with refusal.refusalResponse; the Worker closes the client's socket). null = accepted.
+   *
+   * The engine's own refusals (kicked = banned, full, ended) come from the connect's real step,
+   * computed first: if it closes this connection, nothing of it is applied (no socket, no write, no
+   * frame to anyone; a timer that was due stays for the alarm, which is set for it). Otherwise the
+   * socket is accepted and that same step is applied, so the decision and the outcome can't differ.
+   */
+  async connect(ws: WsLike, player: Player, acceptNew: boolean, ipb?: string): Promise<Refusal | null> {
     this.armedOnLoad = false;
     const conn = this.deps.id();
-    this.ctx.acceptWebSocket(ws, [conn]);
-    const t = this.deps.now();
-    const att: Attachment = { av: 1, conn, pk: player.pk, ipb, at0: t, strikes: 0, tokens: MSG_BURST, at: t, wtokens: WRITE_BURST, wat: t };
-    ws.serializeAttachment(att);
-    const brk = () => {
-      send(ws, { type: "error", code: "break", message: "Open House is taking a break. Try again later." });
-      this.markClosed(ws, att, CLOSE.break, "taking a break");
-    };
-    if (this.unreadable) return brk();
-    if (!this.state) {
-      // a new open house. The kill switch / soft fuse refuses only these (spec §9.5)
-      if (!acceptNew) return brk();
-      this.state = createState(player.code, this.deps.now(), player.host ? player.pk : null);
-      // its alarms are charged to the address that created it, and their cost is reserved now
-      if (ipb) {
-        this.state.shell = { ipb, ipbDay: utcDay(t) };
-        this.deps.reserve?.(NEW_HOUSE_RESERVE, ipb);
+    return this.serial(async () => {
+      const t = this.deps.now();
+      if (this.unreadable) return BREAK;
+      if (!this.state) {
+        // a new open house. The kill switch / soft fuse refuses only these (spec §9.5)
+        if (!acceptNew) return BREAK;
+        this.state = createState(player.code, t, player.host ? player.pk : null);
+        // its alarms are charged to the address that created it, and their cost is reserved now
+        if (ipb) {
+          this.state.shell = { ipb, ipbDay: utcDay(t) };
+          this.deps.reserve?.(NEW_HOUSE_RESERVE, ipb);
+        }
+        this.deps.log?.("open_house_created", { code: player.code });
+      } else if (this.barred(ipb, player.pk)) {
+        // this player (or a new key from its address) kept a closed socket talking: the object reset
+        return { code: CLOSE.rateLimited, reason: "rate limited", frames: [] };
       }
-      this.deps.log?.("open_house_created", { code: player.code });
-    } else if (this.barred(ipb, player.pk)) {
-      // this player (or a new key from its address) kept a closed socket talking: the object reset
-      this.markClosed(ws, att, CLOSE.rateLimited, "rate limited");
-      return;
-    }
-    await this.dispatch({ type: "connect", conn, key: player.pk, name: player.name, signedIn: player.si, creator: player.host, newId: this.deps.id() }, ipb);
-    // remember who this socket is, so a hibernation wake can rebuild the connection unwritten
-    const pid = this.state?.players.find((p) => p.conn === conn)?.id;
-    const cur = readAtt(ws);
-    if (pid && cur && !cur.closing) ws.serializeAttachment({ ...cur, pid } satisfies Attachment);
+      const ev: EngineEvent = { type: "connect", conn, key: player.pk, name: player.name, signedIn: player.si, creator: player.host, newId: this.deps.id() };
+      const result = reduce(this.state, ev, t);
+      const refused = refusalIn(result, conn);
+      if (refused) return refused;
+      this.ctx.acceptWebSocket(ws, [conn]);
+      ws.serializeAttachment({ av: 1, conn, pk: player.pk, ipb, at0: t, strikes: 0, tokens: MSG_BURST, at: t, wtokens: WRITE_BURST, wat: t } satisfies Attachment);
+      await this.apply(result, ipb);
+      // remember who this socket is, so a hibernation wake can rebuild the connection unwritten
+      const pid = this.state?.players.find((p) => p.conn === conn)?.id;
+      const cur = readAtt(ws);
+      if (pid && cur && !cur.closing) ws.serializeAttachment({ ...cur, pid } satisfies Attachment);
+      return null;
+    });
   }
 
   async message(ws: WsLike, data: string | ArrayBuffer): Promise<void> {
@@ -406,17 +487,24 @@ export class OpenHouseShell {
     return this.serial(() => this.step(ev, ipb));
   }
 
-  private serial(fn: () => Promise<void>): Promise<void> {
+  private serial<T>(fn: () => Promise<T>): Promise<T> {
     const run = this.queue.then(fn);
-    this.queue = run.catch(() => {});
+    this.queue = run.then(
+      () => {},
+      () => {},
+    );
     return run;
   }
 
   private async step(ev: EngineEvent, ipbOf?: string): Promise<void> {
     if (!this.state) return;
+    await this.apply(reduce(this.state, ev, this.deps.now()), ipbOf);
+  }
+
+  /** Adopt one engine step: storage, the alarm, then its effects. */
+  private async apply({ state, effects }: Step, ipbOf?: string): Promise<void> {
     // what no socket caused (a wake, an alarm, a dealer outcome) is charged to the house's creator
     const ipb = ipbOf ?? this.houseIpb();
-    const { state, effects } = reduce(this.state, ev, this.deps.now());
     this.state = state;
     const wipe = effects.some((e) => e.kind === "wipe");
     if (wipe) {
@@ -549,6 +637,21 @@ export class OpenHouseShell {
       clearTimeout(t);
     }
   }
+}
+
+/**
+ * The engine refuses a connect by closing its connection in the same step (banned, full, ended):
+ * that close and the frames it sends that connection first, or null when it lets the connect in.
+ */
+function refusalIn(step: Step, conn: string): Refusal | null {
+  const close = step.effects.find((e): e is Extract<Effect, { kind: "close" }> => e.kind === "close" && e.conn === conn);
+  if (!close) return null;
+  const frames: ServerMsg[] = [];
+  for (const e of step.effects) {
+    if (e === close) break;
+    if (e.kind === "send" && e.conn === conn) frames.push(e.msg);
+  }
+  return { code: close.code, reason: close.reason, frames };
 }
 
 function readAtt(ws: WsLike): Attachment | null {

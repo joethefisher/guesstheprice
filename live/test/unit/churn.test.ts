@@ -22,6 +22,7 @@ import { KillSwitch } from "../../src/killswitch";
 import { CODE_ALPHABET } from "../../src/codes";
 import { CLOSE } from "../../src/protocol";
 import { signTicket } from "../../src/ticket";
+import { refusalResponse } from "../../src/refusal";
 import type { Player } from "../../src/ticket";
 
 const SECRET = "churn-test-secret";
@@ -69,7 +70,9 @@ function world() {
   const sockets: FakeWs[] = [];
   async function doFetch(req: Request): Promise<Response> {
     const ws = new FakeWs();
-    await shell.connect(ws, JSON.parse(req.headers.get("x-oh-player")!) as Player, req.headers.get("x-oh-accept-new") === "1", req.headers.get("x-oh-ipb") ?? undefined);
+    // as index.ts: a refusal is a plain answer (the router closes the client's socket itself)
+    const refused = await shell.connect(ws, JSON.parse(req.headers.get("x-oh-player")!) as Player, req.headers.get("x-oh-accept-new") === "1", req.headers.get("x-oh-ipb") ?? undefined);
+    if (refused) return refusalResponse(refused);
     sockets.push(ws);
     return new Response(null, { status: 200, headers: { "x-ws": String(sockets.length - 1) } });
   }
@@ -264,7 +267,8 @@ function manyHouses() {
   const sockets: FakeWs[] = [];
   async function doFetch(code: string, req: Request): Promise<Response> {
     const ws = new FakeWs();
-    await house(code).shell.connect(ws, JSON.parse(req.headers.get("x-oh-player")!) as Player, req.headers.get("x-oh-accept-new") === "1", req.headers.get("x-oh-ipb") ?? undefined);
+    const refused = await house(code).shell.connect(ws, JSON.parse(req.headers.get("x-oh-player")!) as Player, req.headers.get("x-oh-accept-new") === "1", req.headers.get("x-oh-ipb") ?? undefined);
+    if (refused) return refusalResponse(refused);
     sockets.push(ws);
     return new Response(null, { status: 200, headers: { "x-ws": String(sockets.length - 1) } });
   }
