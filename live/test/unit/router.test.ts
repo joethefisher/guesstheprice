@@ -8,7 +8,7 @@ import { generateCode, normalizeCode, CODE_ALPHABET } from "../../src/codes";
 import { T0 } from "../helpers";
 
 const SECRET = "unit-test-secret";
-const ORIGIN = "https://pricetag-git-feat-x-foralice.vercel.app";
+const ORIGIN = "https://pricetag-9gjyeu5sn-foralice.vercel.app";
 
 const claims = (over: Partial<TicketClaims> = {}): TicketClaims => ({
   v: 1,
@@ -89,7 +89,7 @@ describe("router", () => {
     await expect4001(await signTicket(claims(), "wrong-secret"));
     await expect4001(await signTicket(claims({ exp: Math.floor(T0 / 1000) - 1 }), SECRET));
     await expect4001(await signTicket(claims({ code: "ABCDEF" }), SECRET));
-    await expect4001(await signTicket(claims({ exp: Math.floor(T0 / 1000) + 3600 }), SECRET)); // > 15 min lifetime
+    await expect4001(await signTicket(claims({ exp: Math.floor(T0 / 1000) + 601 }), SECRET)); // > 10 min lifetime
     const bad = await h.ws("/parties/open-house/K0Q4XM", await signTicket(claims(), SECRET)); // 0 is not in the alphabet
     expect(bad.headers.get("x-close")).toBe(String(CLOSE.gone));
     expect(h.forwarded).toHaveLength(0);
@@ -114,6 +114,9 @@ describe("router", () => {
     expect(originAllowed("http://localhost:3000.evil.com", "http://localhost:*")).toBe(false);
     expect(originAllowed("https://pricetag-9gjyeu5sn-foralice.vercel.app", "https://pricetag-*-foralice.vercel.app")).toBe(true);
     expect(originAllowed("https://pricetag-a.b-foralice.vercel.app", "https://pricetag-*-foralice.vercel.app")).toBe(false);
+    // `*` is one hyphen-free fragment: no multi-label project names, no branch aliases
+    expect(originAllowed("https://pricetag-evil-x-foralice.vercel.app", "https://pricetag-*-foralice.vercel.app")).toBe(false);
+    expect(originAllowed("https://pricetag-git-feat-x-foralice.vercel.app", "https://pricetag-*-foralice.vercel.app")).toBe(false);
     expect(originAllowed(null, "http://localhost:*")).toBe(false);
   });
 

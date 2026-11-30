@@ -20,6 +20,7 @@ import type { Deal, DealRequest, ResultsPayload, StatusPayload } from "./dealer"
 import {
   CLOSE,
   COUNTDOWN_MS,
+  DEAL_DEADLINE_MS,
   DEFAULT_SETTINGS,
   EMOTE_BURST,
   EMOTE_PER_S,
@@ -31,6 +32,7 @@ import {
   MAX_PLAYERS,
   PROTOCOL_V,
   RESULTS_MAX_ATTEMPTS,
+  RESULTS_WATCHDOG_MS,
   REVEAL_MS,
   Settings,
   cleanName,
@@ -51,7 +53,7 @@ import {
 
 export const STATE_V = 1;
 
-export type TimerName = "countdownEnd" | "roundEnd" | "revealEnd" | "hostCheck" | "lobbyPrune" | "idleExpire" | "resultsRetry";
+export type TimerName = "countdownEnd" | "dealDeadline" | "roundEnd" | "revealEnd" | "hostCheck" | "lobbyPrune" | "idleExpire" | "resultsRetry";
 
 export interface PlayerRec {
   id: string;
@@ -454,6 +456,10 @@ function onTimer(c: Ctx, name: TimerName): void {
       if (s.phase === "countdown" && s.game?.dealt) startRound(c, 1);
       // not dealt yet: onDealt starts round 1 as soon as the deal lands
       return;
+    case "dealDeadline":
+      // the deal never came back (object restarted mid-call, or a hung dealer): back to the lobby
+      if (s.phase === "countdown" && s.game && !s.game.dealt) onDealFailed(c, s.game.seq);
+      return;
     case "roundEnd":
       if (s.phase === "round") reveal(c);
       return;
@@ -478,10 +484,15 @@ function onTimer(c: Ctx, name: TimerName): void {
       expire(c);
       return;
     case "resultsRetry":
-      if (s.results) {
-        s.results.attempt++;
-        c.fx.push({ kind: "callResults", payload: s.results.payload });
+      // a backoff after a failure, or the watchdog for a call that never reported back
+      if (!s.results) return;
+      if (s.results.attempt >= RESULTS_MAX_ATTEMPTS) {
+        s.results = null;
+        return;
       }
+      s.results.attempt++;
+      s.timers.resultsRetry = c.now + RESULTS_WATCHDOG_MS;
+      c.fx.push({ kind: "callResults", payload: s.results.payload });
       return;
   }
 }
@@ -562,6 +573,8 @@ function onConnect(c: Ctx, ev: Extract<EngineEvent, { type: "connect" }>): void 
     s.players.push(p);
     fresh = true;
   }
+  // the creator's ticket (host: true) may arrive after a guest created the object
+  if (ev.creator && s.creatorKey === null) s.creatorKey = ev.key;
   let hostChanged = false;
   if (!s.hostId || !byId(s, s.hostId) || byId(s, s.hostId)!.left) {
     s.hostId = p.id;
@@ -650,6 +663,7 @@ function onMsg(c: Ctx, conn: string, m: ClientMsg): void {
       s.lastReveal = null;
       s.final = null;
       s.timers.countdownEnd = startsAt;
+      s.timers.dealDeadline = c.now + DEAL_DEADLINE_MS;
       c.fx.push({ kind: "callDeal", req: { code: s.code, seq: s.seq, rounds: s.settings.rounds, excludeListingIds: [...s.usedListingIds], settings: { ...s.settings } } });
       c.fx.push({ kind: "broadcast", msg: { type: "countdown", startsAt, serverNow: c.now } });
       return;
@@ -720,6 +734,7 @@ function onMsg(c: Ctx, conn: string, m: ClientMsg): void {
       s.lastReveal = null;
       s.final = null;
       delete s.timers.countdownEnd;
+      delete s.timers.dealDeadline;
       delete s.timers.roundEnd;
       delete s.timers.revealEnd;
       snapshotAll(c);
@@ -763,6 +778,7 @@ function onDealt(c: Ctx, seq: number, deal: Deal, tokens: string[]): void {
   }));
   g.total = n;
   g.dealt = true;
+  delete s.timers.dealDeadline;
   g.openHouseGameId = deal.openHouseGameId;
   for (const r of g.rounds) if (!s.usedListingIds.includes(r.listing.id)) s.usedListingIds.push(r.listing.id);
   if (s.timers.countdownEnd === undefined) startRound(c, 1);
@@ -775,6 +791,7 @@ function onDealFailed(c: Ctx, seq: number): void {
   s.game = null;
   for (const p of s.players) p.joinedRound = null;
   delete s.timers.countdownEnd;
+  delete s.timers.dealDeadline;
   c.fx.push({ kind: "broadcast", msg: { type: "error", code: "deal_failed", message: "Couldn't deal the houses. Try again." } });
   snapshotAll(c);
 }
@@ -792,8 +809,8 @@ function startRound(c: Ctx, n: number): void {
     .map((p) => p.id);
   delete s.timers.revealEnd;
   delete s.timers.countdownEnd;
-  // the round closes after the network grace, so a guess at endsAt + 400 ms still counts
-  if (r.endsAt !== null) s.timers.roundEnd = r.endsAt + GUESS_GRACE_MS;
+  // the round closes just after the network grace: a guess at endsAt + 500 ms still counts
+  if (r.endsAt !== null) s.timers.roundEnd = r.endsAt + GUESS_GRACE_MS + 1;
   else delete s.timers.roundEnd;
   c.fx.push({ kind: "broadcast", msg: { type: "round_start", n, total: g.rounds.length, listing: toRoundListing(r), endsAt: r.endsAt, serverNow: c.now } });
 }
@@ -882,5 +899,7 @@ function finish(c: Ctx): void {
     })),
   };
   s.results = { seq: g.seq, attempt: 1, payload };
+  // watchdog: retried if the call never reports back (survives a restart: it's a stored timer)
+  s.timers.resultsRetry = c.now + RESULTS_WATCHDOG_MS;
   c.fx.push({ kind: "callResults", payload });
 }

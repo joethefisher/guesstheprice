@@ -106,7 +106,11 @@ export function ipKey(ip: string | null): string {
 
 /**
  * Origin allowlist. Patterns: exact origins, `:*` for any port, and `*` inside the host for one
- * run of [a-z0-9-] (e.g. `https://pricetag-*-foralice.vercel.app` = this team's previews only).
+ * hyphen-free run of [a-z0-9] (1-32 chars): `https://pricetag-*-foralice.vercel.app` matches this
+ * team's deployment URLs (`pricetag-9gjyeu5sn-foralice`) but not `pricetag-evil-x-foralice` or a
+ * branch alias. Residual risk: anyone can name a Vercel project `pricetag-abc-foralice`, so on
+ * staging the Origin check is defense in depth; the signed ticket is the real gate, and production
+ * allows only its exact origin.
  */
 export function originAllowed(origin: string | null, list: string | undefined): boolean {
   if (!origin || !list) return false;
@@ -120,7 +124,7 @@ export function originAllowed(origin: string | null, list: string | undefined): 
       const re = pat
         .replace(/[.+?^${}()|[\]\\]/g, "\\$&")
         .replace(/:\*$/, ":\\d{1,5}")
-        .replace(/\*/g, "[a-z0-9-]+");
+        .replace(/\*/g, "[a-z0-9]{1,32}");
       return new RegExp(`^${re}$`).test(o);
     });
 }

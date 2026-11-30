@@ -75,6 +75,18 @@ describe("create + join", () => {
     expect(sim.last("cg", "host")!.hostId).toBe(h);
   });
 
+  it("the creator takes the host seat even when a guest created the object (no creatorKey yet)", () => {
+    const sim = new Sim("K7Q4XM", null);
+    const g = sim.connect("cg", "a:guest", "Guest")!;
+    expect(sim.s.hostId).toBe(g);
+    const h = sim.connect("ch", "u:creator", "Creator", { creator: true })!;
+    expect(sim.s.creatorKey).toBe("u:creator");
+    expect(sim.s.hostId).toBe(h);
+    // a second "creator" ticket (another key) can't take it again
+    sim.connect("cx", "u:other", "Other", { creator: true });
+    expect(sim.s.hostId).toBe(h);
+  });
+
   it("caps at 12 players: the 13th is refused with 4003", () => {
     const sim = new Sim();
     for (let i = 0; i < 12; i++) sim.connect(`c${i}`, `a:p${i}`, `Player ${i}`);
@@ -190,6 +202,26 @@ describe("start + deal", () => {
     expect(sim.round().startedAt).toBe(sim.now);
   });
 
+  it("a deal that never reports back (restart mid-call) times out to the lobby after 20 s", () => {
+    const sim = new Sim();
+    sim.autoDeal = false;
+    lobby3(sim);
+    sim.msg("ca", { type: "start" });
+    expect(sim.s.timers.dealDeadline).toBe(T0 + 20_000);
+    sim.advance(19_999);
+    expect(sim.s.phase).toBe("countdown");
+    sim.advance(1);
+    expect(sim.s.phase).toBe("lobby");
+    expect(sim.errors("cb")).toContain("deal_failed");
+    // the host can simply start again
+    sim.autoDeal = true;
+    sim.msg("ca", { type: "start" });
+    sim.advance(COUNTDOWN_MS);
+    expect(sim.s.phase).toBe("round");
+    expect(sim.s.game!.seq).toBe(2);
+    expect(sim.s.timers.dealDeadline).toBeUndefined();
+  });
+
   it("a failed deal sends everyone back to the lobby with an error and a snapshot", () => {
     const sim = new Sim();
     sim.autoDeal = false;
@@ -247,28 +279,31 @@ describe("rounds", () => {
     expect(parseClientFrame(JSON.stringify({ type: "guess", n: 1, value: 12.5 })).ok).toBe(false);
   });
 
-  it("timer edges: +400 ms accepted, +600 ms rejected; the alarm reveals; no guess = 0", () => {
+  it("timer edges: +400 and +500 ms accepted, +600 ms rejected; the alarm reveals; no guess = 0", () => {
     const sim = new Sim();
     const { a, b, c } = startGame(sim, 3, 30);
     const endsAt = sim.round().endsAt!;
-    expect(nextAlarm(sim.s)).toBe(endsAt + 500);
+    expect(nextAlarm(sim.s)).toBe(endsAt + 501);
     sim.advance(endsAt + 400 - sim.now);
     sim.msg("ca", { type: "guess", n: 1, value: 400_000 });
     expect(sim.round().guesses[a]).toBeDefined();
+    sim.advance(100); // exactly endsAt + 500: still inside the grace (spec §4 "≤")
+    sim.msg("cc", { type: "guess", n: 1, value: 410_000 });
+    expect(sim.round().guesses[c]).toBeDefined();
     sim.now = endsAt + 600; // the alarm has not run yet: the event itself is late
     sim.msg("cb", { type: "guess", n: 1, value: 400_000 });
     expect(sim.s.phase).toBe("reveal"); // the overdue deadline fired first
     expect(sim.errors("cb")).toContain("not_in_round");
     const r = sim.last("cc", "reveal")!;
     expect(r.results.find((x) => x.playerId === b)).toMatchObject({ guess: null, score: 0, tier: null, errorPct: null });
-    expect(r.results.find((x) => x.playerId === c)).toMatchObject({ guess: null, score: 0 });
+    expect(r.results.find((x) => x.playerId === c)).toMatchObject({ guess: 410_000 });
   });
 
   it("the alarm alone (no guesses) reveals at endsAt + grace", () => {
     const sim = new Sim();
     startGame(sim, 2, 10);
     const endsAt = sim.round().endsAt!;
-    sim.advance(endsAt + 499 - sim.now);
+    sim.advance(endsAt + 500 - sim.now);
     expect(sim.s.phase).toBe("round");
     sim.advance(1);
     expect(sim.s.phase).toBe("reveal");
@@ -312,7 +347,7 @@ describe("rounds", () => {
     sim.advance(REVEAL_MS);
     expect(sim.s.phase).toBe("round");
     expect(sim.s.game!.n).toBe(2);
-    sim.advance(30_500);
+    sim.advance(30_501);
     expect(sim.s.phase).toBe("reveal");
     sim.msg("ca", { type: "next" });
     expect(sim.s.phase).toBe("final");
@@ -389,6 +424,25 @@ describe("scoreboard + final", () => {
     expect(gaps).toEqual([5_000, 10_000, 20_000, 40_000]);
     expect(sim.s.results).toBeNull();
     expect(sim.calls.filter((e) => e.kind === "callResults")).toHaveLength(5);
+  });
+
+  it("results watchdog: a call that never reports back (restart mid-call) is retried after 30 s", () => {
+    const sim = new Sim();
+    startGame(sim, 1, 30);
+    for (const c of ["ca", "cb", "cc"]) sim.msg(c, { type: "guess", n: 1, value: 250_000 });
+    sim.msg("ca", { type: "next" });
+    const sent = () => sim.calls.filter((e) => e.kind === "callResults").length;
+    expect(sent()).toBe(1);
+    sim.advance(29_999);
+    expect(sent()).toBe(1);
+    sim.advance(1);
+    expect(sent()).toBe(2);
+    expect(sim.s.results?.attempt).toBe(2);
+    sim.dispatch({ type: "results_ok", seq: 1 });
+    expect(sim.s.results).toBeNull();
+    expect(sim.s.timers.resultsRetry).toBeUndefined();
+    sim.advance(120_000);
+    expect(sent()).toBe(2);
   });
 
   it("rematch: back to the lobby with the same settings and connected players, new houses", () => {

@@ -14,7 +14,7 @@
  *    events (dealt, deal_failed, results_ok, results_failed).
  */
 import { createState, nextAlarm, persistable, reduce, restore, type Effect, type EngineEvent, type EngineState } from "./engine";
-import { CLOSE, MSG_BURST, MSG_PER_S, STRIKES_MAX, parseClientFrame, type ServerMsg } from "./protocol";
+import { CLOSE, HEARTBEAT, MSG_BURST, MSG_PER_S, STALE_MS, STRIKES_MAX, WRITE_BURST, WRITE_PER_S, WRITE_TYPES, parseClientFrame, type ServerMsg } from "./protocol";
 import type { Dealer } from "./dealer";
 import type { Player } from "./ticket";
 import { BILLED_MSGS_PER_REQUEST } from "./fuse";
@@ -39,6 +39,8 @@ export interface CtxLike {
   storage: StorageLike;
   acceptWebSocket(ws: WsLike, tags?: string[]): void;
   getWebSockets(tag?: string): WsLike[];
+  /** When the edge last answered this socket's heartbeat (setWebSocketAutoResponse). */
+  getWebSocketAutoResponseTimestamp?(ws: WsLike): Date | null;
 }
 
 export interface ShellDeps {
@@ -50,8 +52,10 @@ export interface ShellDeps {
   /** "dev" | "staging" | "production": stamped on results (staging rows are swept). */
   env: string;
   dealTimeoutMs?: number;
-  /** Billable units for the daily fuse (fuse.ts). */
+  /** Billable units for the daily fuse (fuse.ts); fractional (1/20 per incoming message). */
   count?(units: number): void;
+  /** The daily fuse's HARD level is reached: live sockets are closed too (4503). */
+  hardTripped?(): Promise<boolean>;
   log?(event: string, data?: Record<string, unknown>): void;
 }
 
@@ -59,8 +63,13 @@ interface Attachment {
   av: 1;
   conn: string;
   strikes: number;
+  /** message bucket (MSG_PER_S) */
   tokens: number;
+  /** last frame from this socket (also the bucket's refill clock) */
   at: number;
+  /** state-changing message bucket (WRITE_PER_S) */
+  wtokens: number;
+  wat: number;
 }
 
 export const DEAL_TIMEOUT_MS = 15_000;
@@ -72,7 +81,6 @@ export class OpenHouseShell {
   unreadable = false;
   private persistedJson = "";
   private alarmAt: number | null = null;
-  private msgUnits = 0;
   /** Background dealer calls (tests await them via settled()). */
   private pending = new Set<Promise<void>>();
   /** Serializes dispatches across awaits so effects and storage stay in event order. */
@@ -106,7 +114,8 @@ export class OpenHouseShell {
   async connect(ws: WsLike, player: Player, acceptNew: boolean): Promise<void> {
     const conn = this.deps.id();
     this.ctx.acceptWebSocket(ws, [conn]);
-    ws.serializeAttachment({ av: 1, conn, strikes: 0, tokens: MSG_BURST, at: this.deps.now() } satisfies Attachment);
+    const t = this.deps.now();
+    ws.serializeAttachment({ av: 1, conn, strikes: 0, tokens: MSG_BURST, at: t, wtokens: WRITE_BURST, wat: t } satisfies Attachment);
     const brk = () => {
       send(ws, { type: "error", code: "break", message: "Open House is taking a break. Try again later." });
       ws.close(CLOSE.break, "taking a break");
@@ -122,15 +131,18 @@ export class OpenHouseShell {
   }
 
   async message(ws: WsLike, data: string | ArrayBuffer): Promise<void> {
-    // incoming WebSocket messages are billed 20:1 as Durable Object requests
-    this.msgUnits++;
-    if (this.msgUnits >= BILLED_MSGS_PER_REQUEST) {
-      this.msgUnits = 0;
-      this.count(1);
-    }
+    // incoming WebSocket messages are billed 20:1 as Durable Object requests (fractional, so a
+    // hibernation wake loses nothing)
+    this.count(1 / BILLED_MSGS_PER_REQUEST);
     const a = readAtt(ws);
     if (!a) {
       ws.close(CLOSE.bad, "bad socket");
+      return;
+    }
+    // the daily budget is spent: stop live games too, not only new sockets
+    if (this.deps.hardTripped && (await this.deps.hardTripped())) {
+      send(ws, { type: "error", code: "break", message: "Open House is taking a break. Try again later." });
+      ws.close(CLOSE.break, "taking a break");
       return;
     }
     const now = this.deps.now();
@@ -141,6 +153,13 @@ export class OpenHouseShell {
       return;
     }
     a.tokens -= 1;
+    ws.serializeAttachment(a);
+    await this.sweep(now, a.conn);
+    // a heartbeat the edge didn't answer itself (e.g. an older runtime): just a liveness signal
+    if (data === HEARTBEAT) {
+      sendRaw(ws, HEARTBEAT);
+      return;
+    }
     const parsed = parseClientFrame(data);
     if (!parsed.ok) {
       if (parsed.unknownType) {
@@ -153,13 +172,45 @@ export class OpenHouseShell {
       if (a.strikes >= STRIKES_MAX) ws.close(CLOSE.bad, "invalid messages");
       return;
     }
-    ws.serializeAttachment(a);
     if (parsed.msg.type === "ping") {
       // answered here: no state change, no storage
+      ws.serializeAttachment(a);
       send(ws, { type: "pong", t: parsed.msg.t, serverNow: now });
       return;
     }
+    if (WRITE_TYPES.has(parsed.msg.type)) {
+      a.wtokens = Math.min(WRITE_BURST, a.wtokens + ((now - a.wat) / 1000) * WRITE_PER_S);
+      a.wat = now;
+      if (a.wtokens < 1) {
+        ws.serializeAttachment(a);
+        send(ws, { type: "error", code: "slow_down", message: "Slow down" });
+        return;
+      }
+      a.wtokens -= 1;
+    }
+    ws.serializeAttachment(a);
     await this.dispatch({ type: "msg", conn: a.conn, msg: parsed.msg });
+  }
+
+  /**
+   * Half-open sockets: no frame and no answered heartbeat for STALE_MS → close 4010 and mark
+   * the player offline (so a dead host can be replaced, a round can reveal early, an empty open
+   * house can expire). Runs whenever the object runs anyway (any message, any alarm): no extra
+   * alarm, so an idle lobby still costs nothing.
+   */
+  async sweep(now: number, exceptConn?: string): Promise<void> {
+    for (const ws of this.ctx.getWebSockets()) {
+      const a = readAtt(ws);
+      if (!a || a.conn === exceptConn) continue;
+      const hb = this.ctx.getWebSocketAutoResponseTimestamp?.(ws)?.getTime() ?? 0;
+      if (now - Math.max(a.at, hb) <= STALE_MS) continue;
+      try {
+        ws.close(CLOSE.stale, "no heartbeat");
+      } catch {
+        /* already closing */
+      }
+      if (this.state?.players.some((p) => p.conn === a.conn)) await this.dispatch({ type: "disconnect", conn: a.conn });
+    }
   }
 
   async close(ws: WsLike): Promise<void> {
@@ -170,6 +221,7 @@ export class OpenHouseShell {
   async alarm(): Promise<void> {
     this.count(1); // an alarm invocation is a Durable Object request
     this.alarmAt = null; // fired: reschedule() must set it again if a timer is still ahead
+    await this.sweep(this.deps.now());
     await this.dispatch({ type: "alarm" });
   }
 

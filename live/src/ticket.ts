@@ -5,13 +5,14 @@
  *
  * Claims: { v: 1, code, pk: playerKey ("u:<id>" | "a:<pid>"), name, si: signed in,
  *           host: true when pk is the open house's creator, iat, exp } (seconds).
- * Only HS256 is accepted; the lifetime is capped at TICKET_MAX_LIFETIME_S whatever `exp` says.
+ * Only HS256 is accepted; exp − iat may not exceed TICKET_MAX_LIFETIME_S.
  */
 import { z } from "zod";
 import { cleanName } from "./protocol";
 import { normalizeCode } from "./codes";
 
-export const TICKET_MAX_LIFETIME_S = 15 * 60;
+/** Spec §8: tickets live 10 min. P1 should also add a `jti` and the DO keep it single-use (follow-up). */
+export const TICKET_MAX_LIFETIME_S = 10 * 60;
 /** Clock skew tolerated on `iat` (a Vercel clock slightly ahead of ours). */
 const SKEW_S = 30;
 
@@ -70,7 +71,7 @@ export type TicketCheck = { ok: true; player: Player } | { ok: false; reason: "m
 
 /**
  * Verify a ticket for `pathCode` (already normalized). Signature first (constant-time via
- * crypto.subtle.verify), then claims: exp in the future, lifetime ≤ 15 min, code matches.
+ * crypto.subtle.verify), then claims: exp in the future, lifetime ≤ 10 min, code matches.
  */
 export async function verifyTicket(token: string | null, secret: string, pathCode: string, nowMs: number): Promise<TicketCheck> {
   if (!token || token.length > 2048) return { ok: false, reason: "malformed" };

@@ -8,7 +8,7 @@ import { route, type RouterEnv } from "./router";
 import { OpenHouseShell, type CtxLike, type WsLike } from "./shell";
 import { FixtureDealer, HttpDealer, type Dealer, type FixtureHouse } from "./dealer";
 import { FUSE_DEFAULT, FuseClient, FuseCounter, type FuseStorageLike } from "./fuse";
-import { CLOSE } from "./protocol";
+import { CLOSE, HEARTBEAT } from "./protocol";
 import { randomId } from "./codes";
 import type { Player } from "./ticket";
 import fixtures from "../fixtures/listings.json";
@@ -37,8 +37,12 @@ const budgetOf = (v: string | undefined) => {
   return Number.isFinite(n) && n > 0 ? n : FUSE_DEFAULT;
 };
 
-/** One fuse batch per isolate for the Durable Object side (the router has its own). */
-const doFuse = new FuseClient();
+/**
+ * One fuse batch per isolate for the Durable Object side (the router has its own). Small batch
+ * and short interval: a batch still pending when the isolate is evicted is lost, so at most
+ * 10 units (or 5 s of traffic) per evicted isolate go uncounted.
+ */
+const doFuse = new FuseClient(10, 5_000);
 
 export class OpenHouseServer extends DurableObject<Env> {
   private shell: OpenHouseShell;
@@ -56,8 +60,13 @@ export class OpenHouseServer extends DurableObject<Env> {
         // flushes only when a batch is due (fuse.ts); never blocks the game
         ctx.waitUntil(doFuse.tripped(env.FUSE, budgetOf(env.FUSE_DAILY_BUDGET), Date.now()).then(() => undefined, () => undefined));
       },
+      // answered from memory unless a flush is due
+      hardTripped: () => doFuse.tripped(env.FUSE, budgetOf(env.FUSE_DAILY_BUDGET), Date.now()),
       log: (event, data) => console.log(JSON.stringify({ event, ...data })),
     });
+    // heartbeats are answered by the edge without waking (or billing) the object; the answer's
+    // timestamp is the shell's liveness signal (shell.sweep)
+    ctx.setWebSocketAutoResponse(new WebSocketRequestResponsePair(HEARTBEAT, HEARTBEAT));
     void ctx.blockConcurrencyWhile(() => this.shell.load());
   }
 

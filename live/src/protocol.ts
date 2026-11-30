@@ -32,9 +32,32 @@ export const RESULTS_MAX_ATTEMPTS = 5;
 /** Emotes: 1/s per player with a burst of 3. */
 export const EMOTE_PER_S = 1;
 export const EMOTE_BURST = 3;
-/** Any message: 10/s per connection (burst 20) in the DO shell. Over → close 4029. */
-export const MSG_PER_S = 10;
-export const MSG_BURST = 20;
+/**
+ * Any message: 3/s per connection (burst 10) in the DO shell. Over → close 4029. Incoming
+ * messages are billed (20:1) on the free plan, so this caps one socket at ~13k billed DO
+ * requests a day; the daily fuse bounds the total (and closes live sockets at its hard level).
+ */
+export const MSG_PER_S = 3;
+export const MSG_BURST = 10;
+/**
+ * State-changing messages (they write a storage row, or call the dealer): 1/s, burst 5.
+ * Over → `error slow_down`, the message is dropped (no strike).
+ */
+export const WRITE_PER_S = 1;
+export const WRITE_BURST = 5;
+export const WRITE_TYPES: ReadonlySet<string> = new Set(["set_settings", "set_team", "rename", "start", "reveal_now", "next", "kick", "make_host", "rematch"]);
+/**
+ * Heartbeat: the client sends the literal text frame "h" every HEARTBEAT_MS; the edge answers "h"
+ * (setWebSocketAutoResponse) without waking or billing the object. A socket with no frame and no
+ * heartbeat for STALE_MS is treated as dead (close 4010) the next time the object runs.
+ */
+export const HEARTBEAT = "h";
+export const HEARTBEAT_MS = 20_000;
+export const STALE_MS = 60_000;
+/** A deal that hasn't landed by then (e.g. the object restarted mid-call) counts as failed. */
+export const DEAL_DEADLINE_MS = 20_000;
+/** A results call with no outcome by then (e.g. a restart mid-call) is retried. */
+export const RESULTS_WATCHDOG_MS = 30_000;
 /** Invalid messages before close 4000. */
 export const STRIKES_MAX = 3;
 export const NAME_MIN = 2;
@@ -51,6 +74,8 @@ export const CLOSE = {
   kicked: 4008,
   /** The same player connected from another tab; this socket is the old one. Do not retry. */
   replaced: 4009,
+  /** No frame or heartbeat for STALE_MS: treated as dead. Reconnect. */
+  stale: 4010,
   rateLimited: 4029,
   /** Kill switch or daily budget fuse: "taking a break", no new open houses right now. */
   break: 4503,
@@ -263,6 +288,8 @@ export const ErrorCode = z.enum([
   "full",
   /** sent right before a 4503 close: kill switch or daily fuse */
   "break",
+  /** a state-changing message over WRITE_PER_S: dropped */
+  "slow_down",
 ]);
 export type ErrorCode = z.infer<typeof ErrorCode>;
 

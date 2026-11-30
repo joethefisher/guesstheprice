@@ -23,6 +23,7 @@ const open: Client[] = [];
 class Client {
   ws!: WebSocket;
   frames: { at: number; msg: Msg; raw: string }[] = [];
+  heartbeats = 0;
   closed: { code: number; reason: string } | null = null;
   invalid: string[] = [];
   private waiters: (() => void)[] = [];
@@ -34,6 +35,11 @@ class Client {
     c.ws = new WebSocket(`${WS_BASE}/parties/open-house/${code}?token=${encodeURIComponent(token)}`, { headers: { origin: opts.origin ?? ORIGIN } });
     c.ws.on("message", (d) => {
       const raw = d.toString();
+      if (raw === "h") {
+        c.heartbeats++;
+        c.wake();
+        return;
+      }
       const parsed = ServerMsg.safeParse(JSON.parse(raw));
       if (!parsed.success) c.invalid.push(raw);
       c.frames.push({ at: Date.now(), msg: JSON.parse(raw) as Msg, raw });
@@ -103,6 +109,10 @@ describe(`live game server @ ${BASE}`, () => {
     expect(wa.snapshot.code).toBe(code);
     expect(wa.snapshot.hostId).toBe(wa.you);
     await a.next("players", (m) => m.players.length === 3);
+
+    // heartbeat: the literal "h" is answered "h" by the edge (setWebSocketAutoResponse)
+    a.ws.send("h");
+    await a.until(() => a.heartbeats > 0, "heartbeat echo");
 
     // RTT (ping/pong through the Durable Object shell)
     const rtts: number[] = [];

@@ -24,7 +24,7 @@ Browser ──HTTPS──> Next (Vercel): pages, /api/open-house/* (P1), identit
 |---|---|
 | `src/engine.ts` | **All game rules.** Pure reducer `reduce(state, event, now) → { state, effects }`. No I/O, clock or randomness. |
 | `src/protocol.ts` | Protocol v1: zod schemas for every client→server and server→client message, limits, close codes. |
-| `src/shell.ts` | The DO body: parses frames (strikes, 10 msg/s bucket), runs the engine, persists state, keeps the alarm on the earliest timer, performs effects, runs dealer calls in the background. Node-testable (fake ctx). |
+| `src/shell.ts` | The DO body: parses frames (strikes, 3 msg/s + 1 write/s buckets, heartbeat sweep, hard-fuse cut-off), runs the engine, persists state, keeps the alarm on the earliest timer, performs effects, runs dealer calls in the background. Node-testable (fake ctx). |
 | `src/router.ts` | Worker routes and every edge refusal, before any DO wakes. |
 | `src/ticket.ts` | HS256 join tickets: `verifyTicket` here, `signTicket` = the reference for P1's ticket route. |
 | `src/dealer.ts` | `Dealer` interface; `FixtureDealer` (fixtures/listings.json) and `HttpDealer` (spec §8 HMAC endpoints), plus `verifyInternalHmac`, the reference check for P1. |
@@ -50,7 +50,13 @@ Connect: `wss://<host>/parties/open-house/{CODE}?token={ticket}` with an allowed
 
 Ticket = HS256 JWT signed with `OPEN_HOUSE_TOKEN_SECRET`:
 `{ v: 1, code, pk: "u:<userId>" | "a:<gtp_pid>", name, si: signedIn, host?: true (creator), iat, exp }`,
-lifetime ≤ 15 min. Peers only ever see a random per-game `playerId`, never `pk`.
+lifetime ≤ 10 min. Peers only ever see a random per-game `playerId`, never `pk`.
+
+Heartbeat: send the text frame `h` every 20 s; the edge answers `h` without waking the object.
+A socket with no frame and no heartbeat for 60 s is closed `4010` and marked offline.
+Rate limits per socket: 3 msgs/s (burst 10, over → `4029`); state-changing messages
+(`set_settings set_team rename start reveal_now next kick make_host rematch`) 1/s (burst 5, over →
+`error slow_down`, dropped).
 
 **Client → server**
 
@@ -60,7 +66,7 @@ lifetime ≤ 15 min. Peers only ever see a random per-game `playerId`, never `pk
 | `set_team` | `team`, `playerId?` | P5 (`teams_unavailable` for now) |
 | `rename` | `name` (2–20, letters/digits/space/`._-`) | self, lobby |
 | `start` | | host, lobby, ≥ 2 connected |
-| `guess` | `n`, `value` (int 1..1e9) | active player, round `n`, ≤ `endsAt + 500 ms`, once |
+| `guess` | `n`, `value` (int 1..1e9) | active player, round `n`, ≤ `endsAt + 500 ms` (inclusive), once |
 | `reveal_now` | | host, untimed round |
 | `next` | | host, reveal |
 | `emote` | `emote` (8 ids) | anyone, if enabled; 1/s, burst 3, excess dropped |
@@ -87,7 +93,8 @@ lifetime ≤ 15 min. Peers only ever see a random per-game `playerId`, never `pk
 
 **Close codes**: `4000` 3 invalid messages · `4001` bad/expired ticket (fetch a new one, retry) ·
 `4003` full (12) · `4004` unknown/expired open house · `4008` kicked · `4009` replaced by another tab
-(don't retry) · `4029` rate limited · `4503` taking a break (kill switch / fuse).
+(don't retry) · `4010` no heartbeat (reconnect) · `4029` rate limited · `4503` taking a break
+(kill switch / fuse).
 
 **Rules implemented (Solo, spec §4)**: 12-player cap; early reveal when every *connected* active
 player has locked; no guess = 0; standings by total, then lower Σ errorPct, then earlier Σ lock time
@@ -95,7 +102,9 @@ player has locked; no guess = 0; standings by total, then lower Σ errorPct, the
 lobby an offline player is removed after 60 s; host offline > 15 s → earliest-joined connected
 player hosts (explicit `leave` migrates at once); kick bans the playerKey for the open house's
 life; rematch keeps settings and connected players and deals unused houses; expiry after 2 h with
-nobody connected or 24 h total leaves a tombstone so the code can't come back. Scoring is the
+nobody connected or 24 h total leaves a tombstone so the code can't come back. Calls that never
+report back survive a restart: a deal not landed within 20 s returns everyone to the lobby, and
+results are retried by a stored 30 s watchdog (≤ 5 attempts, 5/10/20/40 s backoff on failures). Scoring is the
 app's own `src/lib/scoring.ts`, imported by relative path (parity test: `scoring-parity.test.ts`).
 
 ## Run locally
@@ -152,7 +161,13 @@ number over-counts on purpose. Two levels:
 
 - **Soft, 80 %**: no *new* open houses (a code with no state gets `error break` + close 4503;
   `/health` says `accepting: false`). Games in progress and reconnects carry on.
-- **Hard, 100 %**: every new socket is refused at the edge with 4503, before any DO.
+- **Hard, 100 %**: every new socket is refused at the edge with 4503, before any DO, and each live
+  socket is closed with `error break` + 4503 on its next message.
+
+Two honest caveats: a pending batch is lost if its isolate is evicted (the DO side flushes every
+10 units or 5 s to keep that small), and requests refused at the edge (403/404/close 4001) still
+bill a Worker request but are only bounded by the rate limits. One socket at the full 3 msgs/s
+would cost ~13k billed requests a day, so the hard level is what bounds a hostile client.
 
 Measured with the shell (`count()` hook): 3 players × 3 rounds ≈ 45 units; 6 × 10 ≈ 140;
 12 × 20 ≈ 394. Staging's budget is **5,000 units/day** (soft at 4,000 ≈ 28 six-player 10-round
@@ -165,5 +180,9 @@ allowance.
   as a frame in ms but the TCP close trails by ~10 s. On Cloudflare it completes in 90–220 ms
   (measured on staging). Refusals send an `error` frame first either way.
 - Teams (P5): types and protocol slots exist; the engine answers `teams_unavailable`.
+- Tickets ride in the URL query (spec §6) and are reusable until `exp` (≤ 10 min). Follow-up with P1:
+  a `jti` the DO keeps single-use.
+- Origin allowlist on staging matches `pricetag-<fragment>-foralice.vercel.app`; anyone can name a
+  Vercel project like that, so it is defense in depth there (production will list one exact origin).
 - Not here yet: Sentry (`@sentry/cloudflare`), metrics, the production env + `live.guesstheprice.ai`,
   the GitHub Actions deploy workflow, the load test (spec §11).

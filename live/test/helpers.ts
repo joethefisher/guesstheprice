@@ -145,6 +145,8 @@ export function lobby3(sim: Sim): { a: string; b: string; c: string } {
 
 export class FakeWs implements WsLike {
   sent: string[] = [];
+  /** when the edge last auto-answered this socket's heartbeat */
+  hb: number | null = null;
   closedWith: { code?: number; reason?: string } | null = null;
   tags: string[] = [];
   private att: unknown = null;
@@ -207,6 +209,10 @@ export class FakeCtx implements CtxLike {
   }
   getWebSockets(tag?: string): WsLike[] {
     return this.sockets.filter((s) => !s.closedWith && (!tag || s.tags.includes(tag)));
+  }
+  getWebSocketAutoResponseTimestamp(ws: WsLike): Date | null {
+    const t = (ws as FakeWs).hb;
+    return t === null ? null : new Date(t);
   }
   /** A real restart: every socket is gone, storage stays. */
   restart(): void {

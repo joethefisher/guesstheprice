@@ -88,7 +88,7 @@ describe("no answer leaves the server before its reveal", () => {
           sim.connect("c2", keys[1], "Blake");
         }
         sim.msg("c3", { type: "guess", n, value: safeGuess(ans * 1.6) });
-        if (n % 2) sim.advance(20_500); // c4 never guesses on odd rounds: the timer reveals
+        if (n % 2) sim.advance(20_501); // c4 never guesses on odd rounds: the timer reveals
         else sim.msg("c4", { type: "guess", n, value: safeGuess(ans * 1.01) });
         expect(sim.s.phase).toBe("reveal");
         sim.advance(10_000);

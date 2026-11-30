@@ -67,7 +67,8 @@ preview_urls = false
 
 [env.staging.vars]
 BUILD = "staging"
-# this Vercel team's preview deployments + a local Next dev server pointed at staging
+# this Vercel team's preview deployment URLs (`*` = one hyphen-free fragment, router.ts) + a local
+# Next dev server pointed at staging. Defense in depth only: the signed ticket is the real gate.
 ALLOWED_ORIGINS = "https://pricetag-*-foralice.vercel.app,http://localhost:*,http://127.0.0.1:*"
 # FixtureDealer until P1 ships the internal deal/results endpoints; then DEALER = "http",
 # DEAL_URL = the preview deployment, and the INTERNAL secret + VERCEL_BYPASS secrets.

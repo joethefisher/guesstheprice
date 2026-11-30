@@ -10,7 +10,7 @@ import { CLOSE, COUNTDOWN_MS, IDLE_EXPIRE_MS, type ClientMsg } from "../../src/p
 import type { Player } from "../../src/ticket";
 import type { Dealer } from "../../src/dealer";
 
-function rig(opts: { dealer?: Dealer; persistResults?: boolean } = {}) {
+function rig(opts: { dealer?: Dealer; persistResults?: boolean; hardTripped?: () => Promise<boolean> } = {}) {
   const ctx = new FakeCtx();
   const clock = { now: T0 };
   let n = 0;
@@ -23,6 +23,7 @@ function rig(opts: { dealer?: Dealer; persistResults?: boolean } = {}) {
     persistResults: opts.persistResults ?? false,
     env: "test",
     count: (u) => units.push(u),
+    hardTripped: opts.hardTripped,
   };
   let shell = new OpenHouseShell(ctx, deps);
   const player = (pk: string, name: string, host = false): Player => ({ code: "K7Q4XM", pk, name, si: pk.startsWith("u:"), host });
@@ -87,11 +88,11 @@ describe("shell: storage, alarm, dealer", () => {
     await r.tick(COUNTDOWN_MS);
     const rs = b.last("round_start")!;
     expect(rs.n).toBe(1);
-    expect(r.ctx.storage.alarm).toBe(rs.endsAt! + 500);
+    expect(r.ctx.storage.alarm).toBe(rs.endsAt! + 501);
     await r.send(a, { type: "guess", n: 1, value: 400_000 });
     expect(b.last("locked")).toMatchObject({ n: 1 });
     expect(b.last("reveal")).toBeUndefined();
-    await r.tick(10_500);
+    await r.tick(10_501);
     const rev = b.last("reveal")!;
     expect(rev.n).toBe(1);
     expect(rev.results.map((x) => x.guess)).toEqual([400_000, null]);
@@ -201,6 +202,30 @@ describe("shell: storage, alarm, dealer", () => {
     expect(on.shell.state!.results).toBeNull();
   });
 
+  it("restart mid-results: the stored watchdog retries after 30 s", async () => {
+    let calls = 0;
+    const flaky: Dealer = { ...fixtureDealer(), deal: (req) => fixtureDealer().deal(req), postResults: () => (++calls === 1 ? new Promise(() => {}) : Promise.resolve()), postStatus: async () => {} };
+    const r = rig({ dealer: flaky, persistResults: true });
+    const a = await r.join("u:host", "Avery", true);
+    const b = await r.join("a:b", "Blake");
+    await r.send(a, { type: "set_settings", settings: { rounds: 1 } });
+    await r.send(a, { type: "start" });
+    await new Promise((res) => setTimeout(res, 0));
+    await r.tick(COUNTDOWN_MS);
+    await r.send(a, { type: "guess", n: 1, value: 1000 });
+    await r.send(b, { type: "guess", n: 1, value: 2000 });
+    await r.send(a, { type: "next" });
+    expect(r.shell.state!.phase).toBe("final");
+    expect(calls).toBe(1);
+    await r.rehydrate();
+    r.clock.now += 29_000;
+    await r.send(a, { type: "ping", t: 1 }); // keep the sockets fresh for the sweep
+    await r.send(b, { type: "ping", t: 1 });
+    await r.tick(1_000);
+    expect(calls).toBe(2);
+    expect(r.shell.state!.results).toBeNull();
+  });
+
   it("expiry wipes storage down to a tombstone and refuses later tickets with 4004", async () => {
     const r = rig();
     const a = await r.join("u:host", "Avery", true);
@@ -230,14 +255,78 @@ describe("shell: hostile clients", () => {
     expect(a.closedWith?.code).toBe(CLOSE.bad);
   });
 
-  it("over 10 msgs/s (burst 20) closes with 4029", async () => {
+  it("over 3 msgs/s (burst 10) closes with 4029", async () => {
     const r = rig();
     const a = await r.join("u:host", "Avery", true);
-    for (let i = 0; i < 20; i++) await r.send(a, { type: "ping", t: i });
+    for (let i = 0; i < 10; i++) await r.send(a, { type: "ping", t: i });
     expect(a.closedWith).toBeNull();
-    expect(a.msgs().filter((m) => m.type === "pong")).toHaveLength(20);
+    expect(a.msgs().filter((m) => m.type === "pong")).toHaveLength(10);
     await r.send(a, { type: "ping", t: 99 });
     expect(a.closedWith?.code).toBe(CLOSE.rateLimited);
+  });
+
+  it("a steady 3 msgs/s is fine all day (no close)", async () => {
+    const r = rig();
+    const a = await r.join("u:host", "Avery", true);
+    for (let i = 0; i < 300; i++) {
+      r.clock.now += 334;
+      await r.send(a, { type: "ping", t: i });
+    }
+    expect(a.closedWith).toBeNull();
+  });
+
+  it("state-changing messages: 1/s burst 5, the rest dropped with slow_down and no storage write", async () => {
+    const r = rig();
+    const a = await r.join("u:host", "Avery", true);
+    const writes = r.ctx.storage.rowsWritten;
+    for (let i = 0; i < 9; i++) await r.send(a, { type: "rename", name: i % 2 ? "Avery" : "Avery B" });
+    expect(a.msgs().filter((m) => m.type === "error" && m.code === "slow_down")).toHaveLength(4);
+    expect(r.ctx.storage.rowsWritten - writes).toBe(5);
+    expect(a.closedWith).toBeNull();
+    r.clock.now += 1_000;
+    await r.send(a, { type: "rename", name: "Avery C" });
+    expect(r.shell.state!.players[0].name).toBe("Avery C");
+  });
+
+  it("the hard fuse closes live sockets too (4503)", async () => {
+    let tripped = false;
+    const r = rig({ hardTripped: async () => tripped });
+    const a = await r.join("u:host", "Avery", true);
+    await r.send(a, { type: "ping", t: 1 });
+    expect(a.closedWith).toBeNull();
+    tripped = true;
+    await r.send(a, { type: "ping", t: 2 });
+    expect(a.closedWith?.code).toBe(CLOSE.break);
+    expect(a.last("error")).toMatchObject({ code: "break" });
+  });
+
+  it("half-open sockets: silent > 60 s (no frame, no heartbeat) → close 4010, offline, host migrates", async () => {
+    const r = rig();
+    const a = await r.join("u:host", "Avery", true);
+    const b = await r.join("a:b", "Blake");
+    const c = await r.join("a:c", "Casey");
+    const bId = b.last("welcome")!.you;
+    r.clock.now += 61_000;
+    c.hb = r.clock.now - 5_000; // c's client heartbeats: alive
+    await r.send(b, { type: "ping", t: 1 }); // b is active; a went silent (half-open)
+    expect(a.closedWith?.code).toBe(CLOSE.stale);
+    expect(c.closedWith).toBeNull();
+    expect(r.shell.state!.players.find((p) => p.key === "u:host")!.conn).toBeNull();
+    await r.tick(15_000);
+    expect(r.shell.state!.hostId).toBe(bId);
+  });
+
+  it("restart mid-deal: the deal deadline returns everyone to the lobby", async () => {
+    const hang: Dealer = { deal: () => new Promise(() => {}), postResults: async () => {}, postStatus: async () => {} };
+    const r = rig({ dealer: hang });
+    const a = await r.join("u:host", "Avery", true);
+    const b = await r.join("a:b", "Blake");
+    await r.send(a, { type: "start" });
+    expect(r.shell.state!.phase).toBe("countdown");
+    await r.rehydrate(); // hibernation/eviction: the in-flight call is gone
+    await r.tick(20_000);
+    expect(r.shell.state!.phase).toBe("lobby");
+    expect(b.msgs().some((m) => m.type === "error" && m.code === "deal_failed")).toBe(true);
   });
 
   it("ping is answered without touching storage; fuse units are counted", async () => {
@@ -251,6 +340,6 @@ describe("shell: hostile clients", () => {
     expect(r.ctx.storage.rowsWritten).toBe(writes);
     expect(a.last("pong")).toMatchObject({ t: 19, serverNow: r.clock.now });
     // 20 incoming messages = 1 billed DO request; plus the rows written by the connect
-    expect(r.units.reduce((x, y) => x + y, 0)).toBeGreaterThanOrEqual(3);
+    expect(r.units.reduce((x, y) => x + y, 0)).toBeGreaterThan(2.99);
   });
 });

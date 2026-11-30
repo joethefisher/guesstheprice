@@ -113,7 +113,7 @@ export class FuseClient {
     if (!ns) return false;
     const due = this.lastFlush === -Infinity || this.pending >= this.flushEvery || (this.pending > 0 && now - this.lastFlush >= this.flushMs);
     if (!due) return false;
-    const add = this.pending + 1; // +1: the flush is itself a Durable Object request
+    const add = Math.ceil(this.pending) + 1; // +1: the flush is itself a Durable Object request
     this.pending = 0;
     this.lastFlush = now;
     try {
