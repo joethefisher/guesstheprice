@@ -1,4 +1,4 @@
-import { test, expect, type Page, type ConsoleMessage } from "@playwright/test";
+import { test as base, expect, type Page, type ConsoleMessage, type Response } from "@playwright/test";
 
 /**
  * Mobile smoke suite — asserts every key user-facing route renders at
@@ -10,6 +10,10 @@ import { test, expect, type Page, type ConsoleMessage } from "@playwright/test";
  *   2. document.documentElement.scrollWidth <= window.innerWidth.
  *      That's the binary "nothing extends past the viewport edge" test.
  *   3. No unexpected console errors fired during load.
+ *   4. No same-origin /api/* response was a 5xx (every test, via the auto
+ *      fixture below). The browser's "Failed to load resource" console
+ *      error is ignored on purpose, so without this a broken API (e.g. a
+ *      Prisma P2022 from an unapplied migration) let the suite pass.
  *
  * Routes that need auth (profile when signed-out) or specific data
  * (summary needs ?data=) are flagged in the ROUTES list so we test only
@@ -53,6 +57,38 @@ const IGNORED_CONSOLE_PATTERNS = [
   // Google Maps auth failure handler we installed intentionally.
   /gm_authFailure/,
 ];
+
+type Api5xx = { method: string; path: string; status: number };
+
+/**
+ * Auto fixture: records every same-origin /api/* response with status >= 500
+ * for the whole test (printed as it happens), then fails the test if there
+ * was any. Third-party hosts and non-/api paths are out of scope.
+ */
+const test = base.extend<{ noApi5xx: void }>({
+  noApi5xx: [
+    async ({ page, baseURL }, use, testInfo) => {
+      const origin = new URL(baseURL ?? "http://localhost:3000").origin;
+      const failures: Api5xx[] = [];
+      const onResponse = (res: Response) => {
+        if (res.status() < 500) return;
+        const url = new URL(res.url());
+        if (url.origin !== origin || !url.pathname.startsWith("/api/")) return;
+        const f = { method: res.request().method(), path: url.pathname + url.search, status: res.status() };
+        failures.push(f);
+        console.log(`[api 5xx] ${testInfo.project.name} › ${testInfo.title}: ${f.method} ${f.path} → ${f.status}`);
+      };
+      page.on("response", onResponse);
+      await use();
+      page.off("response", onResponse);
+      expect(
+        failures,
+        `same-origin /api 5xx during this test:\n  ${failures.map((f) => `${f.method} ${f.path} → ${f.status}`).join("\n  ")}`,
+      ).toEqual([]);
+    },
+    { auto: true },
+  ],
+});
 
 async function collectConsoleErrors(page: Page): Promise<string[]> {
   const errors: string[] = [];

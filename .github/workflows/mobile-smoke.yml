@@ -3,6 +3,13 @@ name: Mobile smoke
 # Runs the Playwright mobile smoke suite — asserts no horizontal
 # overflow at 3 iOS viewport widths on every key route. Catches the
 # regression class the mobile pass (commit c0fb26d) was built to fix.
+# Also fails on any 5xx from a same-origin /api/* call during the run.
+#
+# PRODUCTION DATABASE: the DATABASE_URL / DIRECT_URL secrets below are
+# prod, so every run executes the PR's own code against the prod DB
+# (Vercel previews share it too). Keep this suite read-mostly: today the
+# only write is /play's POST /api/games (one Game row per viewport).
+# Never add a flow that submits, signs up or mutates user data here.
 #
 # Triggers:
 #   - push to main (catches regressions as they land)
