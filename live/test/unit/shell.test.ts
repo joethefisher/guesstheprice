@@ -144,7 +144,7 @@ describe("shell: storage, alarm, dealer", () => {
     // the first drop: its state row, and the alarm moves earlier (lobby prune in 60 s)
     let rows = r.ctx.storage.rowsWritten;
     await r.shell.close(b);
-    b.close(1006);
+    b.drop();
     expect(r.ctx.storage.rowsWritten - rows).toBe(2);
     expect(r.ctx.storage.alarm).toBe(r.clock.now + 60_000);
     const stored = () => (r.ctx.storage.map.get("state") as { players: { id: string; offlineSince: number | null }[] }).players.find((p) => p.id === bId)!;
@@ -161,7 +161,7 @@ describe("shell: storage, alarm, dealer", () => {
       expect(stored().offlineSince).toBeNull();
       r.clock.now += 1_000;
       await r.shell.close(b);
-      b.close(1006);
+      b.drop();
       expect(stored().offlineSince).toBe(r.clock.now);
     }
     expect(r.ctx.storage.rowsWritten - rows).toBe(50);
@@ -179,7 +179,7 @@ describe("shell: storage, alarm, dealer", () => {
     expect(r.ctx.storage.rowsWritten).toBe(rows);
     expect(b.last("welcome")!.you).toBe(bId);
     await r.shell.close(b);
-    b.close(1006);
+    b.drop();
     const lastDrop = r.clock.now;
     // the early alarm finds nothing due (Blake dropped just now) and is set again: one alarm row
     rows = r.ctx.storage.rowsWritten;
@@ -201,7 +201,7 @@ describe("shell: storage, alarm, dealer", () => {
     const b = await r.join("a:b", "Blake");
     const bId = b.last("welcome")!.you;
     await r.shell.close(b);
-    b.close(1006);
+    b.drop();
     const at = r.ctx.storage.alarm!;
     const sets = r.ctx.storage.alarmSets;
     r.clock.now = at - 5; // the isolate's clock vs the alarm scheduler's
@@ -221,7 +221,7 @@ describe("shell: storage, alarm, dealer", () => {
     const a = await r.join("u:host", "Avery", true);
     const b = await r.join("a:b", "Blake");
     await r.shell.close(b);
-    b.close(1006);
+    b.drop();
     r.clock.now += 2_000;
     let writes = r.ctx.storage.rowsWritten;
     const b2 = await r.join("a:b", "Blake");

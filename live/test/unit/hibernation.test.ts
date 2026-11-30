@@ -63,7 +63,7 @@ function hib(opts: { dealer?: Dealer } = {}) {
     return s;
   };
   const player = (pk: string, name: string, host: boolean): Player => ({ code: "K7Q4XM", pk, name, si: pk.startsWith("u:"), host });
-  const open = () => ctx.sockets.filter((s) => !s.closedWith) as Ws[];
+  const open = () => ctx.sockets.filter((s) => !s.closedWith && !s.gone) as Ws[];
   return {
     ctx,
     clock,
@@ -80,9 +80,9 @@ function hib(opts: { dealer?: Dealer } = {}) {
     send: (ws: Ws, m: ClientMsg, settle = true) => event((s) => s.message(ws, JSON.stringify(m)), settle),
     /** the client goes away; workerd delivers webSocketClose (waking the object) */
     async drop(ws: Ws, listedDuringWake: boolean) {
-      if (!listedDuringWake) ws.close(1006);
+      if (!listedDuringWake) ws.drop();
       await event(async (s) => {
-        if (listedDuringWake) ws.close(1006);
+        if (listedDuringWake) ws.drop();
         await s.close(ws);
       });
     },
@@ -370,7 +370,7 @@ describe("review 3: presence facts are written whenever they change", () => {
     expect(a3.last("welcome")!.you).toBe(hostId);
     expect(h.stored()).toMatchObject({ expired: false, emptySince: null });
     // the restart's wake dated the drop at the wake: the idle clock runs from there, not from t0+5 s
-    a3.close(1006);
+    a3.drop();
     await h.event((s) => s.close(a3));
     await h.advance(IDLE_EXPIRE_MS - 1);
     expect(h.stored()!.expired).toBe(false);

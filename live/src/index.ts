@@ -60,6 +60,7 @@ export class OpenHouseServer extends DurableObject<Env> {
         // flushes only when a batch is due (fuse.ts); never blocks the game
         ctx.waitUntil(doFuse.tripped(env.FUSE, budgetOf(env.FUSE_DAILY_BUDGET), Date.now(), 1, ipDailyCap(env)).then(() => undefined, () => undefined));
       },
+      reserve: (n, ipb) => doFuse.reserve(n, ipb),
       // answered from memory unless a flush is due
       hardTripped: () => doFuse.tripped(env.FUSE, budgetOf(env.FUSE_DAILY_BUDGET), Date.now(), 1, ipDailyCap(env)),
       // memory only: the per-bucket totals the last flush brought back

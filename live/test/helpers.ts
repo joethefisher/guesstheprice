@@ -69,12 +69,16 @@ export class Sim {
       this.revealStep.set(r.listing.id, step);
     }
     const attached = new Set(this.s.players.map((p) => p.conn).filter(Boolean) as string[]);
+    // as the shell: a conn connecting in this step gets nothing broadcast before its welcome
+    const welcoming = new Set<string>();
+    for (const e of effects) if (e.kind === "send" && e.msg.type === "welcome") welcoming.add(e.conn);
     const followUps: EngineEvent[] = [];
     for (const e of effects) {
       if (e.kind === "send") {
         if (!this.closed.has(e.conn)) this.frames.push({ at: this.now, conn: e.conn, msg: e.msg, released, step });
+        if (e.msg.type === "welcome") welcoming.delete(e.conn);
       } else if (e.kind === "broadcast") {
-        for (const c of attached) if (c !== e.except && !this.closed.has(c)) this.frames.push({ at: this.now, conn: c, msg: e.msg, released, step });
+        for (const c of attached) if (c !== e.except && !this.closed.has(c) && !welcoming.has(c)) this.frames.push({ at: this.now, conn: c, msg: e.msg, released, step });
       } else if (e.kind === "close") {
         if (!this.closed.has(e.conn)) {
           this.closed.set(e.conn, { code: e.code, reason: e.reason });
@@ -153,11 +157,21 @@ export function lobby3(sim: Sim): { a: string; b: string; c: string } {
 
 // ---------------------------------------------------------------- fake Durable Object ctx
 
+/**
+ * A hibernatable server-side socket as workerd has it (review 4):
+ *  - close() (the server's Close frame) makes it CLOSING: send() throws, but it stays in
+ *    getWebSockets() and its peer can keep sending, until the peer answers or the TCP goes;
+ *  - drop() is the peer going away (it answered the close, or the connection died): from then on
+ *    it is not listed and delivers nothing.
+ * A test delivers the matching webSocketClose itself (shell.close(ws)), if workerd would.
+ */
 export class FakeWs implements WsLike {
   sent: string[] = [];
   /** when the edge last auto-answered this socket's heartbeat */
   hb: number | null = null;
   closedWith: { code?: number; reason?: string } | null = null;
+  /** the peer is gone (answered the close / disconnected / the object was reset): not listed */
+  gone = false;
   tags: string[] = [];
   private att: unknown = null;
   send(d: string): void {
@@ -165,7 +179,12 @@ export class FakeWs implements WsLike {
     this.sent.push(d);
   }
   close(code?: number, reason?: string): void {
-    this.closedWith = { code, reason };
+    this.closedWith ??= { code, reason };
+  }
+  /** The client goes away (or answers the server's close): no longer listed. */
+  drop(code = 1006): void {
+    this.closedWith ??= { code };
+    this.gone = true;
   }
   serializeAttachment(v: unknown): void {
     this.att = structuredClone(v);
@@ -216,12 +235,21 @@ export class FakeStorage implements StorageLike {
 export class FakeCtx implements CtxLike {
   storage = new FakeStorage();
   sockets: FakeWs[] = [];
+  /** ctx.abort() calls (reasons) */
+  aborts: string[] = [];
   acceptWebSocket(ws: WsLike, tags: string[] = []): void {
     (ws as FakeWs).tags = tags;
     this.sockets.push(ws as FakeWs);
   }
+  /** As workerd: every socket not yet gone, CLOSING ones (server closed, peer silent) included. */
   getWebSockets(tag?: string): WsLike[] {
-    return this.sockets.filter((s) => !s.closedWith && (!tag || s.tags.includes(tag)));
+    return this.sockets.filter((s) => !s.gone && (!tag || s.tags.includes(tag)));
+  }
+  /** As workerd: every socket is cut (TCP included), memory is dropped, storage stays; throws. */
+  abort(reason = "aborted"): void {
+    this.aborts.push(reason);
+    for (const s of this.sockets) s.drop(1006);
+    throw new AbortedError(reason);
   }
   getWebSocketAutoResponseTimestamp(ws: WsLike): Date | null {
     const t = (ws as FakeWs).hb;
@@ -232,6 +260,8 @@ export class FakeCtx implements CtxLike {
     this.sockets = [];
   }
 }
+
+export class AbortedError extends Error {}
 
 export function fixtureDealer(opts: { failDeals?: number; failResults?: number } = {}): FixtureDealer {
   let x = 42;

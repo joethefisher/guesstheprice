@@ -240,6 +240,16 @@ export class FuseClient {
   count(n = 1, bucket?: string): void {
     if (!(n > 0)) return;
     this.pending += n;
-    if (bucket && (this.pendingIp.has(bucket) || this.pendingIp.size < IP_KNOWN_MAX)) this.pendingIp.set(bucket, (this.pendingIp.get(bucket) ?? 0) + n);
+    this.reserve(n, bucket);
+  }
+
+  /**
+   * Units charged to one bucket only, not to the day's total: spend an address has committed but
+   * that Cloudflare bills later (a new open house's alarm wakes, shell.ts NEW_HOUSE_RESERVE). The
+   * total counts them when they happen; the bucket counts them now, so its share runs out first.
+   */
+  reserve(n: number, bucket?: string): void {
+    if (!(n > 0) || !bucket) return;
+    if (this.pendingIp.has(bucket) || this.pendingIp.size < IP_KNOWN_MAX) this.pendingIp.set(bucket, (this.pendingIp.get(bucket) ?? 0) + n);
   }
 }

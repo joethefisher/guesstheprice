@@ -17,12 +17,24 @@
  *    and is set again, so churn moves it at most once per timer window, not twice per reconnect.
  *  - Dealer: deal / results / status calls run in the background and feed their outcome back as
  *    events (dealt, deal_failed, results_ok, results_failed).
+ *  - Closing sockets (review 4): a socket the shell closes stays in getWebSockets() and keeps
+ *    delivering messages until its peer answers the Close frame (Cloudflare docs, getWebSockets:
+ *    "getWebSockets may still return WebSockets even after ws.close has been called ... The client
+ *    might send more messages"), and its readyState can read OPEN again after a wake. So every
+ *    close the shell makes first MARKS the socket in its attachment (`closing`); a marked socket
+ *    is never re-attached by load(), never swept, never sent to, and nothing it sends is applied.
+ *    Its player is detached when it is marked. A marked socket that keeps sending (LATE_MAX
+ *    frames) is a client ignoring the close: workerd has no per-socket terminate, so the object
+ *    resets itself (ctx.abort(), docs: "immediately resets a Durable Object"; verified on workerd:
+ *    every socket is cut, the zombie's TCP included) after barring the offender here for BAR_MS.
+ *    State is already stored (the presence invariant), so the reset loses nothing but sockets;
+ *    the other players reconnect.
  */
 import { createState, nextAlarm, persistable, reduce, restore, type Effect, type EngineEvent, type EngineState } from "./engine";
 import { CLOSE, HEARTBEAT, MSG_BURST, MSG_PER_S, STALE_MS, STRIKES_MAX, WRITE_BURST, WRITE_PER_S, WRITE_TYPES, parseClientFrame, type ServerMsg } from "./protocol";
 import type { Dealer } from "./dealer";
 import type { Player } from "./ticket";
-import { BILLED_MSGS_PER_REQUEST } from "./fuse";
+import { BILLED_MSGS_PER_REQUEST, utcDay } from "./fuse";
 
 export interface WsLike {
   send(data: string): void;
@@ -38,6 +50,8 @@ export interface StorageLike {
   setAlarm(at: number): Promise<void>;
   deleteAlarm(): Promise<void>;
   getAlarm(): Promise<number | null>;
+  /** Wait until every write so far is durable (before ctx.abort()). */
+  sync?(): Promise<void>;
 }
 
 export interface CtxLike {
@@ -46,6 +60,11 @@ export interface CtxLike {
   getWebSockets(tag?: string): WsLike[];
   /** When the edge last answered this socket's heartbeat (setWebSocketAutoResponse). */
   getWebSocketAutoResponseTimestamp?(ws: WsLike): Date | null;
+  /**
+   * Reset the object at once: every socket is disconnected, memory is dropped, storage stays.
+   * Throws (workerd: an error application code can't catch); nothing after it runs.
+   */
+  abort?(reason?: string): void;
 }
 
 export interface ShellDeps {
@@ -62,6 +81,8 @@ export interface ShellDeps {
    * `ipBucket` = the address whose socket caused them (its messages, the rows its events write).
    */
   count?(units: number, ipBucket?: string): void;
+  /** Units charged to `ipBucket` only, not to the day's total (fuse.ts FuseClient.reserve). */
+  reserve?(units: number, ipBucket: string): void;
   /** The daily fuse's HARD level is reached: live sockets are closed too (4503). */
   hardTripped?(): Promise<boolean>;
   /** This address has spent its daily share (fuse.ts IP_DAILY_SHARE): its sockets are closed (4029). */
@@ -74,6 +95,8 @@ interface Attachment {
   conn: string;
   /** the engine's player on this socket (set once the connect is accepted) */
   pid?: string;
+  /** the ticket's player key (to bar it even after its player was pruned: lateFrame) */
+  pk?: string;
   /** the router's IP bucket for this socket's address (router.ipBucket) */
   ipb?: string;
   strikes: number;
@@ -86,10 +109,30 @@ interface Attachment {
   wat: number;
   /** when this socket connected */
   at0?: number;
+  /**
+   * The shell closed this socket (`code`, at `at`); `late` = frames it sent since. Set BEFORE the
+   * close and never cleared: until its peer answers, the socket is still listed and still talks.
+   */
+  closing?: { code: number; at: number; late: number };
 }
 
 export const DEAL_TIMEOUT_MS = 15_000;
 const RESULTS_TIMEOUT_MS = 15_000;
+/**
+ * Frames a socket may send after the shell closed it before the object resets to cut it. A browser
+ * answers a Close frame at once, so only what it had in flight arrives; 20 frames cost 1 unit.
+ */
+export const LATE_MAX = 20;
+/** How long a player key and its address are refused here after the object reset to cut them. */
+export const BAR_MS = 10 * 60_000;
+/**
+ * Charged to the creator's IP bucket (only: FuseClient.reserve) when its connect creates an open
+ * house: what that house's alarms will cost if it is left at once (the lobby-prune wake and the
+ * idle-expiry wake, with their rows: 7 units, measured in churn.test.ts "one address, a new open
+ * house per connect"), rounded up. Those are billed minutes to hours later, after the address
+ * may have stopped connecting; reserved now, they count against its share the day they are made.
+ */
+export const NEW_HOUSE_RESERVE = 8;
 
 export class OpenHouseShell {
   state: EngineState | null = null;
@@ -126,17 +169,95 @@ export class OpenHouseShell {
     this.alarmAt = storedAlarm;
     if (!this.state) return;
     // connections from the sockets still open (a hibernation wake keeps them; a restart doesn't).
-    // A player may briefly hold two (the replaced one is closing): the newest wins.
+    // A socket the shell closed is still listed until its peer answers: never re-attached (its
+    // player was detached when it was closed, and that drop is stored). The newest socket wins.
     const live = new Map<string, { conn: string; at0: number }>();
     for (const ws of this.ctx.getWebSockets()) {
       const a = readAtt(ws);
-      if (!a?.pid) continue;
+      if (!a?.pid || a.closing) continue;
       const at0 = a.at0 ?? 0;
       const cur = live.get(a.pid);
       if (!cur || at0 >= cur.at0) live.set(a.pid, { conn: a.conn, at0 });
     }
-    await this.dispatch({ type: "resume", live: [...live].map(([playerId, l]) => ({ playerId, conn: l.conn })) });
+    // a wake's writes (presence it settles) are caused by no socket: the open house's creator pays
+    await this.dispatch({ type: "resume", live: [...live].map(([playerId, l]) => ({ playerId, conn: l.conn })) }, this.houseIpb());
     this.armedOnLoad = storedAlarm === null && this.alarmAt !== null;
+  }
+
+  /** The IP bucket of the address that created this open house, while it is still today's. */
+  private houseIpb(): string | undefined {
+    const f = this.state?.shell;
+    return f?.ipb && f.ipbDay === utcDay(this.deps.now()) ? f.ipb : undefined;
+  }
+
+  /**
+   * Mark, then close (review 4). The mark comes first: from here on the socket is closing for the
+   * shell whatever workerd's readyState says, on this instance and on every later wake.
+   */
+  private markClosed(ws: WsLike, a: Attachment | null, code: number, reason: string): Attachment {
+    const now = this.deps.now();
+    const att: Attachment = a ?? { av: 1, conn: "", strikes: 0, tokens: 0, at: now, wtokens: 0, wat: now };
+    if (!att.closing) {
+      att.closing = { code, at: now, late: 0 };
+      try {
+        ws.serializeAttachment(att);
+      } catch {
+        /* already gone */
+      }
+    }
+    try {
+      ws.close(code, reason);
+    } catch {
+      /* already closing */
+    }
+    return att;
+  }
+
+  /** Close a socket the engine still has a player on: mark + close, then detach the player now. */
+  private async closeSocket(ws: WsLike, a: Attachment | null, code: number, reason: string, ipb = a?.ipb): Promise<void> {
+    const att = this.markClosed(ws, a, code, reason);
+    if (att.conn && this.state?.players.some((p) => p.conn === att.conn)) await this.dispatch({ type: "disconnect", conn: att.conn }, ipb);
+  }
+
+  /**
+   * A frame from a socket the shell already closed: never applied. Its peer is ignoring the Close
+   * frame and every frame is still billed (1/20 unit), so after LATE_MAX the object bars it here
+   * and resets itself, which is the only way workerd cuts one socket's TCP.
+   */
+  private async lateFrame(ws: WsLike, a: Attachment & { closing: NonNullable<Attachment["closing"]> }): Promise<void> {
+    a.closing.late++;
+    try {
+      ws.serializeAttachment(a);
+    } catch {
+      /* gone */
+    }
+    if (a.closing.late < LATE_MAX || !this.ctx.abort) return;
+    const now = this.deps.now();
+    const key = a.pk ?? (a.pid ? this.state?.players.find((p) => p.id === a.pid)?.key : undefined);
+    this.deps.log?.("closed_socket_kept_sending", { code: a.closing.code, late: a.closing.late, since: now - a.closing.at });
+    await this.serial(async () => {
+      if (!this.state || this.state.expired) return;
+      const bar: Record<string, number> = {};
+      for (const [k, until] of Object.entries(this.state.shell?.bar ?? {})) if (until > now) bar[k] = until;
+      if (key) bar[`k:${key}`] = now + BAR_MS;
+      if (a.ipb) bar[`i:${a.ipb}`] = now + BAR_MS;
+      this.state = { ...this.state, shell: { ...this.state.shell, bar } };
+      await this.persist(a.ipb);
+    });
+    await this.ctx.storage.sync?.();
+    this.ctx.abort?.("a closed socket kept sending");
+  }
+
+  /**
+   * The offender's key is refused from anywhere; its address only brings back the players already
+   * here (a household behind one NAT), not new keys (a griefer minting fresh tickets).
+   */
+  private barred(ipb: string | undefined, key: string): boolean {
+    const bar = this.state?.shell?.bar;
+    if (!bar) return false;
+    const now = this.deps.now();
+    if ((bar[`k:${key}`] ?? 0) > now) return true;
+    return !!ipb && (bar[`i:${ipb}`] ?? 0) > now && !this.state!.players.some((p) => p.key === key);
   }
 
   /** A socket the worker already authenticated (ticket checked, code matched). */
@@ -145,23 +266,33 @@ export class OpenHouseShell {
     const conn = this.deps.id();
     this.ctx.acceptWebSocket(ws, [conn]);
     const t = this.deps.now();
-    const att: Attachment = { av: 1, conn, ipb, at0: t, strikes: 0, tokens: MSG_BURST, at: t, wtokens: WRITE_BURST, wat: t };
+    const att: Attachment = { av: 1, conn, pk: player.pk, ipb, at0: t, strikes: 0, tokens: MSG_BURST, at: t, wtokens: WRITE_BURST, wat: t };
     ws.serializeAttachment(att);
     const brk = () => {
       send(ws, { type: "error", code: "break", message: "Open House is taking a break. Try again later." });
-      ws.close(CLOSE.break, "taking a break");
+      this.markClosed(ws, att, CLOSE.break, "taking a break");
     };
     if (this.unreadable) return brk();
     if (!this.state) {
       // a new open house. The kill switch / soft fuse refuses only these (spec §9.5)
       if (!acceptNew) return brk();
       this.state = createState(player.code, this.deps.now(), player.host ? player.pk : null);
+      // its alarms are charged to the address that created it, and their cost is reserved now
+      if (ipb) {
+        this.state.shell = { ipb, ipbDay: utcDay(t) };
+        this.deps.reserve?.(NEW_HOUSE_RESERVE, ipb);
+      }
       this.deps.log?.("open_house_created", { code: player.code });
+    } else if (this.barred(ipb, player.pk)) {
+      // this player (or a new key from its address) kept a closed socket talking: the object reset
+      this.markClosed(ws, att, CLOSE.rateLimited, "rate limited");
+      return;
     }
     await this.dispatch({ type: "connect", conn, key: player.pk, name: player.name, signedIn: player.si, creator: player.host, newId: this.deps.id() }, ipb);
     // remember who this socket is, so a hibernation wake can rebuild the connection unwritten
     const pid = this.state?.players.find((p) => p.conn === conn)?.id;
-    if (pid) ws.serializeAttachment({ ...att, pid } satisfies Attachment);
+    const cur = readAtt(ws);
+    if (pid && cur && !cur.closing) ws.serializeAttachment({ ...cur, pid } satisfies Attachment);
   }
 
   async message(ws: WsLike, data: string | ArrayBuffer): Promise<void> {
@@ -171,27 +302,22 @@ export class OpenHouseShell {
     const a = readAtt(ws);
     this.count(1 / BILLED_MSGS_PER_REQUEST, a?.ipb);
     if (!a) {
-      ws.close(CLOSE.bad, "bad socket");
+      this.markClosed(ws, null, CLOSE.bad, "bad socket");
       return;
     }
+    // a socket this shell closed: its peer ignored the Close frame (review 4)
+    if (a.closing) return this.lateFrame(ws, a as Attachment & { closing: NonNullable<Attachment["closing"]> });
     // this address has spent its daily share: its sockets stop too, not only its new ones
-    if (a.ipb && this.deps.ipOver?.(a.ipb)) {
-      ws.close(CLOSE.rateLimited, "daily limit");
-      return;
-    }
+    if (a.ipb && this.deps.ipOver?.(a.ipb)) return this.closeSocket(ws, a, CLOSE.rateLimited, "daily limit");
     // the daily budget is spent: stop live games too, not only new sockets
     if (this.deps.hardTripped && (await this.deps.hardTripped())) {
       send(ws, { type: "error", code: "break", message: "Open House is taking a break. Try again later." });
-      ws.close(CLOSE.break, "taking a break");
-      return;
+      return this.closeSocket(ws, a, CLOSE.break, "taking a break");
     }
     const now = this.deps.now();
     a.tokens = Math.min(MSG_BURST, a.tokens + ((now - a.at) / 1000) * MSG_PER_S);
     a.at = now;
-    if (a.tokens < 1) {
-      ws.close(CLOSE.rateLimited, "rate limited");
-      return;
-    }
+    if (a.tokens < 1) return this.closeSocket(ws, a, CLOSE.rateLimited, "rate limited");
     a.tokens -= 1;
     ws.serializeAttachment(a);
     await this.sweep(now, a.conn);
@@ -209,7 +335,7 @@ export class OpenHouseShell {
       a.strikes++;
       ws.serializeAttachment(a);
       send(ws, { type: "error", code: "bad_message", message: "Invalid message" });
-      if (a.strikes >= STRIKES_MAX) ws.close(CLOSE.bad, "invalid messages");
+      if (a.strikes >= STRIKES_MAX) await this.closeSocket(ws, a, CLOSE.bad, "invalid messages");
       return;
     }
     if (parsed.msg.type === "ping") {
@@ -241,26 +367,24 @@ export class OpenHouseShell {
   async sweep(now: number, exceptConn?: string): Promise<void> {
     for (const ws of this.ctx.getWebSockets()) {
       const a = readAtt(ws);
-      if (!a || a.conn === exceptConn) continue;
+      // a socket already closed (marked) is not swept again: its drop is stored, once
+      if (!a || a.closing || a.conn === exceptConn) continue;
       const hb = this.ctx.getWebSocketAutoResponseTimestamp?.(ws)?.getTime() ?? 0;
       if (now - Math.max(a.at, hb) <= STALE_MS) continue;
-      try {
-        ws.close(CLOSE.stale, "no heartbeat");
-      } catch {
-        /* already closing */
-      }
-      if (this.state?.players.some((p) => p.conn === a.conn)) await this.dispatch({ type: "disconnect", conn: a.conn });
+      await this.closeSocket(ws, a, CLOSE.stale, "no heartbeat");
     }
   }
 
   async close(ws: WsLike): Promise<void> {
     this.armedOnLoad = false;
     const a = readAtt(ws);
-    if (a) await this.dispatch({ type: "disconnect", conn: a.conn }, a.ipb);
+    // a socket the shell closed: its player was detached when it was marked
+    if (a && !a.closing) await this.dispatch({ type: "disconnect", conn: a.conn }, a.ipb);
   }
 
   async alarm(): Promise<void> {
-    this.count(1); // an alarm invocation is a Durable Object request
+    // an alarm invocation is a Durable Object request; no socket caused it: the creator pays
+    this.count(1, this.houseIpb());
     // the alarm that fired is consumed: step() sets the next one, once. Unless this wake's load()
     // already did (`armedOnLoad`). Decided without the clock: an alarm whose handler reads a
     // Date.now() a few ms before its scheduled time must still be re-armed, not lost.
@@ -268,7 +392,7 @@ export class OpenHouseShell {
     this.armedOnLoad = false;
     const now = this.deps.now();
     await this.sweep(now);
-    await this.dispatch({ type: "alarm" });
+    await this.dispatch({ type: "alarm" }, this.houseIpb());
   }
 
   /** Every background dealer call has finished (tests). */
@@ -279,13 +403,19 @@ export class OpenHouseShell {
 
   /** `ipb` = the IP bucket of the socket that caused this event (its writes are charged to it). */
   dispatch(ev: EngineEvent, ipb?: string): Promise<void> {
-    const run = this.queue.then(() => this.step(ev, ipb));
+    return this.serial(() => this.step(ev, ipb));
+  }
+
+  private serial(fn: () => Promise<void>): Promise<void> {
+    const run = this.queue.then(fn);
     this.queue = run.catch(() => {});
     return run;
   }
 
-  private async step(ev: EngineEvent, ipb?: string): Promise<void> {
+  private async step(ev: EngineEvent, ipbOf?: string): Promise<void> {
     if (!this.state) return;
+    // what no socket caused (a wake, an alarm, a dealer outcome) is charged to the house's creator
+    const ipb = ipbOf ?? this.houseIpb();
     const { state, effects } = reduce(this.state, ev, this.deps.now());
     this.state = state;
     const wipe = effects.some((e) => e.kind === "wipe");
@@ -304,7 +434,14 @@ export class OpenHouseShell {
       this.alarmAt = next;
       this.count(1, ipb);
     }
-    for (const e of effects) this.perform(e);
+    // a socket connecting in this step gets its `welcome` first: a broadcast from a timer that was
+    // due when it connected (fired before the connect) is already in the welcome's snapshot
+    const welcoming = new Set<string>();
+    for (const e of effects) if (e.kind === "send" && e.msg.type === "welcome") welcoming.add(e.conn);
+    for (const e of effects) {
+      this.perform(e, welcoming);
+      if (e.kind === "send" && e.msg.type === "welcome") welcoming.delete(e.conn);
+    }
   }
 
   /**
@@ -336,11 +473,12 @@ export class OpenHouseShell {
     this.count(1, ipb);
   }
 
+  /** The open (not shell-closed) sockets of one connection id. */
   private socketsFor(conn: string): WsLike[] {
-    return this.ctx.getWebSockets(conn);
+    return this.ctx.getWebSockets(conn).filter((ws) => !readAtt(ws)?.closing);
   }
 
-  private perform(e: Effect): void {
+  private perform(e: Effect, welcoming: ReadonlySet<string>): void {
     switch (e.kind) {
       case "send":
         for (const ws of this.socketsFor(e.conn)) send(ws, e.msg);
@@ -350,19 +488,14 @@ export class OpenHouseShell {
         const frame = JSON.stringify(e.msg);
         for (const ws of this.ctx.getWebSockets()) {
           const a = readAtt(ws);
-          if (!a || a.conn === e.except || !conns.has(a.conn)) continue;
+          if (!a || a.closing || a.conn === e.except || !conns.has(a.conn) || welcoming.has(a.conn)) continue;
           sendRaw(ws, frame);
         }
         return;
       }
       case "close":
-        for (const ws of this.socketsFor(e.conn)) {
-          try {
-            ws.close(e.code, e.reason);
-          } catch {
-            /* already closed */
-          }
-        }
+        // the engine already let this connection go (kicked, replaced, full, ended, left)
+        for (const ws of this.socketsFor(e.conn)) this.markClosed(ws, readAtt(ws), e.code, e.reason);
         return;
       case "callDeal":
         this.background(this.runDeal(e.req.seq, e.req));

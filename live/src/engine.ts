@@ -129,6 +129,24 @@ export interface EngineState {
   results: { seq: number; attempt: number; payload: ResultsPayload } | null;
   /** Emote buckets: volatile (not persisted, see `persistable`). */
   emotes: Record<string, { tokens: number; at: number }>;
+  /** The shell's own stored facts (shell.ts). The engine carries them and never reads them. */
+  shell?: ShellFacts;
+}
+
+/** Stored with the state for the shell (shell.ts); opaque to the engine. */
+export interface ShellFacts {
+  /**
+   * The IP bucket (router.ipBucket) of the address whose connect created this open house, and
+   * its UTC day. Work no socket causes (alarm wakes and the rows they write) is charged to it
+   * that day (review 4, finding 2).
+   */
+  ipb?: string;
+  ipbDay?: string;
+  /**
+   * `k:<playerKey>` / `i:<ipBucket>` → refused here until then (ms). Set when a socket the shell
+   * had closed kept sending and the object was reset to cut it (shell.ts lateFrame).
+   */
+  bar?: Record<string, number>;
 }
 
 export type EngineEvent =

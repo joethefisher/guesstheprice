@@ -26,7 +26,7 @@ Browser ──HTTPS──> Next (Vercel): pages, /api/open-house/* (P1), identit
 |---|---|
 | `src/engine.ts` | **All game rules.** Pure reducer `reduce(state, event, now) → { state, effects }`. No I/O, clock or randomness. |
 | `src/protocol.ts` | Protocol v1: zod schemas for every client→server and server→client message, limits, close codes. |
-| `src/shell.ts` | The DO body: parses frames (strikes, 3 msg/s + 1 write/s buckets, heartbeat sweep, hard-fuse cut-off), runs the engine, persists state, keeps the alarm on the earliest timer, performs effects, runs dealer calls in the background. Node-testable (fake ctx). |
+| `src/shell.ts` | The DO body: parses frames (strikes, 3 msg/s + 1 write/s buckets, heartbeat sweep, hard-fuse cut-off), runs the engine, persists state, keeps the alarm on the earliest timer, performs effects, runs dealer calls in the background, marks the sockets it closes (and resets the object to cut one that keeps sending). Node-testable (fake ctx). |
 | `src/router.ts` | Worker routes and every edge refusal, before any DO wakes: per-IP request limit first (every route), then path/Origin/code, per-IP socket limit, the ticket, the fuse + per-IP daily share, and last the global socket limiter (so bad tickets can't use it up). |
 | `src/ticket.ts` | HS256 join tickets: `verifyTicket` here, `signTicket` = the reference for P1's ticket route. |
 | `src/dealer.ts` | `Dealer` interface; `FixtureDealer` (fixtures/listings.json) and `HttpDealer` (spec §8 HMAC endpoints), plus `verifyInternalHmac`, the reference check for P1. |
@@ -209,6 +209,19 @@ fuse: ~5.2 units a reconnect (2 requests + 2 rows + the fuses' own flushes; revi
 at the edge (`4029 daily limit`), its bucket ends the day at 1,001 of 1,000, and the fuse total for
 the day is 1,295 of 5,000 (review 2: 1,209), so it would take five such addresses to trip it.
 
+**A new open house's alarms are its creator's (review 4).** Work no socket causes (alarm wakes,
+the rows they write, a wake's presence settling, dealer outcomes) is charged to the IP bucket of
+the address whose connect created the open house (`state.shell.ipb`, that UTC day only). And
+because those alarms are billed after the address may have stopped connecting (the lobby prune
+60 s after a drop, the idle expiry 2 h later: 7 units for a house left at once),
+`shell.NEW_HOUSE_RESERVE` (8) is charged to that bucket only (`FuseClient.reserve`, not the day's
+total) when the house is created, so the address's share runs out first. The bucket counts those
+alarms twice (reserved, then when they run): it trips early, never late. `churn.test.ts` "a new
+open house per connect" (one address at 30 connects a minute, all day): before, 168 houses, a
+bucket of 1,008 and a day of 2,608 units (1,176 on no bucket), and two addresses tripped the hard
+fuse at 2 h 06; now 66 houses, cut off at 2.2 min, a day of 1,032 units (0 on no bucket); two
+addresses 2,075 and three 3,052 of 5,000, neither fuse level tripped.
+
 Caveats: a pending batch is lost if its isolate is evicted (the DO side flushes every 10 units or
 5 s to keep that small); edge refusals are not counted in the fuse (so a refused flood can't trip it
 for everyone) but do bill Worker requests (above).
@@ -224,6 +237,31 @@ deadlines run from it and peers get one `players` frame, not one per wake. Befor
 re-dated the drop unwritten: an abandoned lobby woke every minute forever, 4,320 units a day. Now
 an abandoned lobby costs 16 units in all (4 wakes: found empty, two prunes, expiry 2 h later). An
 alarm wake sets the next alarm once (`shell.alarm()` keeps an alarm this wake's load already set).
+
+**Closed sockets (review 4).** A socket the object closes is not gone: until its peer answers the
+Close frame, workerd still lists it in `getWebSockets()` and delivers what it sends ([docs](https://developers.cloudflare.com/durable-objects/api/state/#getwebsockets):
+"getWebSockets may still return WebSockets even after ws.close has been called"), and its
+`readyState` can read OPEN again after a wake. A client ignoring Close frames used to keep
+playing after a 4029 (15/15 renames applied over 5 min on workerd), the rate-limit, IP-share and
+hard-fuse closes stopped none of its spend (10,000 frames = 500 units), and every wake re-attached
+a 4010-swept player and cleared its stored drop (pruned at 180 s, not 60; a dead host was never
+replaced, 22,988 units a day). Now every close the shell makes first **marks** the socket in its
+attachment (`closing`), and detaches its player then; a marked socket is never re-attached by
+`load()`, never swept, never sent to, and nothing it sends is applied. workerd has no per-socket
+terminate, so a marked socket that sends `LATE_MAX` (20) frames gets the object reset
+([`ctx.abort()`](https://developers.cloudflare.com/durable-objects/api/state/#abort): "immediately
+resets a Durable Object"; verified on `wrangler dev`: every socket of that open house is cut, the
+zombie's TCP included), after barring it from that open house for `BAR_MS` (10 min, close 4029):
+its player key from anywhere, and new keys from its IP bucket (players already in the house, e.g.
+a household behind the same NAT, still get back in), so a griefer can't reset a house over and over. State is already
+stored (the presence invariant), so the reset only costs the other players a reconnect. 10,000
+frames after a close now cost 2 units. `FakeCtx` lists closing sockets the way workerd does (a
+server-closed `FakeWs` stays listed until `drop()`); `test/unit/closing.test.ts` and
+`test/integration/closing.test.ts` (a raw-TCP client that never answers a close) cover it.
+
+**A connect landing on a due timer** (review 4, finding 3): the timer fires before the connect
+(it was due first), and its broadcast is in the new player's `welcome` snapshot, so the shell sends
+that socket nothing before its `welcome` in that step.
 
 ## Exposure: unauthenticated requests and the shared allowance
 
