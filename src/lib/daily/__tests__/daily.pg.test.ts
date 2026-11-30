@@ -10,9 +10,17 @@
 import { describe, it, expect, beforeAll, afterAll, beforeEach, vi } from "vitest";
 import { PrismaClient, Prisma } from "@prisma/client";
 import { freezeDailySet } from "../set";
-import { startOrResumeAttempt, submitGuess, DailyHttpError, type DailyTarget } from "../attempt";
+import { lockUserProgress, startOrResumeAttempt, submitGuess, DailyHttpError, type DailyTarget } from "../attempt";
+import { POST as userDailyPOST } from "@/app/api/user/daily/route";
+import { req } from "../../../../test/daily-harness";
 
-vi.mock("@/lib/db", () => ({ prisma: {} }));
+const h = vi.hoisted(() => ({ db: {} as unknown, session: null as null | { user: { id: string } } }));
+vi.mock("@/lib/db", () => ({
+  get prisma() {
+    return h.db;
+  },
+}));
+vi.mock("@/lib/auth", () => ({ auth: vi.fn(async () => h.session) }));
 
 const URL = process.env.DAILY_PG_TEST_URL ?? "";
 const LOCAL = /^postgres(ql)?:\/\/[^@/]*@(localhost|127\.0\.0\.1):\d+\/[A-Za-z0-9_]+$/.test(URL);
@@ -26,9 +34,11 @@ describe.skipIf(!LOCAL)("daily-7 on real Postgres", () => {
   beforeAll(async () => {
     db = new PrismaClient({ datasources: { db: { url: URL } } });
     await db.$connect();
+    h.db = db;
   });
   afterAll(async () => {
     await db?.$disconnect();
+    vi.unstubAllEnvs();
   });
   beforeEach(async () => {
     await db.$executeRawUnsafe(`TRUNCATE "Round", "Game", "DailySet", "UserDailyProgress", "SavedHome", "Photo", "Listing", "User" CASCADE`);
@@ -109,6 +119,40 @@ describe.skipIf(!LOCAL)("daily-7 on real Postgres", () => {
     expect(done.every((g) => g.completedAt !== null)).toBe(true);
     expect(done.filter((g) => g.counted)).toHaveLength(3);
     expect(done.filter((g) => g.excludeReason === "ip_cap")).toHaveLength(3);
+  });
+
+  it("a legacy import racing the server credit can't overwrite it (same per-user lock): 409 after the credit", async () => {
+    vi.stubEnv("DAILY7_START_NUMBER", "200"); // cutover 2026-11-25
+    h.session = { user: { id: "u1" } };
+    const v2 = { v: 2, dailyNumber: 212, dateET: "2026-12-07", accuracy: 90, bucket: "90+" };
+    let locked!: () => void;
+    let release!: () => void;
+    const holding = new Promise<void>((r) => (locked = r));
+    const gate = new Promise<void>((r) => (release = r));
+    // A server credit mid-transaction: lock taken, v2 row written, not yet committed.
+    const credit = db.$transaction(async (tx) => {
+      await lockUserProgress(tx, "u1");
+      const data = { lastPlayedDateET: "2026-12-07", lastResult: v2, currentStreak: 5, bestStreak: 5, played: 11 };
+      await tx.userDailyProgress.upsert({ where: { userId: "u1" }, create: { userId: "u1", ...data }, update: data });
+      locked();
+      await gate;
+    }, { timeout: 15_000 });
+    await holding;
+    const body = { lastPlayedDateET: "2026-11-24", lastResult: null, currentStreak: 9999, bestStreak: 9999, played: 99_999, history: [], distribution: {} };
+    const posts = Array.from({ length: 5 }, () => userDailyPOST(req("/api/user/daily", body)));
+    await new Promise((r) => setTimeout(r, 300)); // let every import block on the lock
+    release();
+    await credit;
+    for (const res of await Promise.all(posts)) {
+      expect(res.status).toBe(409);
+      expect(await res.json()).toEqual({ error: "server_owned" });
+    }
+    const row = (await db.userDailyProgress.findUnique({ where: { userId: "u1" } }))!;
+    expect(row).toMatchObject({ currentStreak: 5, played: 11, lastPlayedDateET: "2026-12-07" });
+    expect((row.lastResult as { v: number }).v).toBe(2);
+    // and with no server credit in the way, a pre-cutover import still lands
+    await db.userDailyProgress.delete({ where: { userId: "u1" } });
+    expect((await userDailyPOST(req("/api/user/daily", body))).status).toBe(200);
   });
 
   describe("Game_daily_identity_check (migration 20261202000000)", () => {

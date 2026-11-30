@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { fetchOneListing } from "@/lib/listing-fetch";
 import { prisma } from "@/lib/db";
-import { guardedListingIds } from "@/lib/daily/guard";
+import { guardViewer, guardedListingIds, type GuardViewer } from "@/lib/daily/guard";
 
 export const dynamic = "force-dynamic";
 
@@ -23,7 +23,7 @@ export async function GET(req: NextRequest) {
     ? excludeParam.split(",").filter(Boolean).slice(0, 50)
     : [];
 
-  const daily = await dailyExclusions();
+  const daily = await dailyExclusions(guardViewer(req));
   const listing = await fetchOneListing(
     daily ? { exclude: excludeIds, serverExclude: daily } : { exclude: excludeIds },
   );
@@ -34,9 +34,9 @@ export async function GET(req: NextRequest) {
 }
 
 /** Guarded daily ids to exclude, or null. Fails open: /api/score still refuses them. */
-async function dailyExclusions(): Promise<Set<string> | null> {
+async function dailyExclusions(viewer: GuardViewer): Promise<Set<string> | null> {
   try {
-    const ids = await guardedListingIds(prisma);
+    const ids = await guardedListingIds(prisma, Date.now(), process.env, viewer);
     return ids && ids.size > 0 ? ids : null;
   } catch {
     return null;

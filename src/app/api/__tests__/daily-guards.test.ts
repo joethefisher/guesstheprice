@@ -8,7 +8,7 @@
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { createFakeDb, seedListings, type FakeDb } from "../../../../test/daily-fake-db";
-import { DAY, T, pidCookie, req, setNow, stubSevenEnv } from "../../../../test/daily-harness";
+import { DATE_ET, DAY, T, pidCookie, req, setNow, staffCookie, stubSevenEnv } from "../../../../test/daily-harness";
 
 const h = vi.hoisted(() => ({
   db: null as unknown as { client: unknown },
@@ -83,6 +83,55 @@ describe("/api/score", () => {
   });
 });
 
+describe("staff preview guard: the preview session only (review #16 item 4)", () => {
+  const PREVIEW = 1_000_000 + DAY;
+  const dailySetTouches = () => db.touched.filter((t) => t.startsWith("dailySet.")).length;
+
+  beforeEach(async () => {
+    vi.stubEnv("DAILY7_START_NUMBER", undefined as unknown as string); // preview-only, as on a staging deploy
+    __resetGuardCacheForTests();
+    expect((await dailyGET(req("/api/daily?preview=1", undefined, { cookies: staffCookie() }))).status).toBe(200);
+    expect(db.state.dailySets.has(PREVIEW)).toBe(true);
+  });
+
+  it("other players keep the seven preview houses in free play, with no DailySet query", async () => {
+    __resetGuardCacheForTests(); // a cold instance
+    const before = dailySetTouches();
+    const preview = db.state.dailySets.get(PREVIEW)!.listingIds as string[];
+    for (const id of preview) {
+      const res = await scorePOST(req("/api/score", { listingId: id, guess: 500_000 }, { cookies: pidCookie() }));
+      expect(res.status).toBe(200);
+    }
+    await listingsGET(req("/api/listings"));
+    await batchGET(req("/api/listings/batch?count=5"));
+    expect(db.rawRandomCalls.at(-1)!.excluded).toEqual([]);
+    expect(dailySetTouches()).toBe(before);
+  });
+
+  it("the staff cookie holder's free play still refuses and never serves their preview houses", async () => {
+    const preview = db.state.dailySets.get(PREVIEW)!.listingIds as string[];
+    const cookies = staffCookie();
+    for (const id of preview) {
+      const res = await scorePOST(req("/api/score", { listingId: id, guess: 500_000 }, { cookies }));
+      expect(res.status).toBe(409);
+      expect(await res.json()).toEqual({ error: "daily_listing" });
+    }
+    await listingsGET(req("/api/listings", undefined, { cookies }));
+    for (const id of preview) expect(db.rawRandomCalls.at(-1)!.excluded).toContain(id);
+    // a forged staff cookie is just another player
+    const forged = { gtp_staff: `${cookies.gtp_staff.slice(0, -2)}00` };
+    expect((await scorePOST(req("/api/score", { listingId: preview[0], guess: 1 }, { cookies: forged }))).status).toBe(200);
+  });
+
+  it("staff requests reuse the cached preview row (no query per request)", async () => {
+    const cookies = staffCookie();
+    const free = [...db.state.listings.keys()].find((id) => !(db.state.dailySets.get(PREVIEW)!.listingIds as string[]).includes(id))!;
+    const before = dailySetTouches();
+    for (let i = 0; i < 5; i++) await scorePOST(req("/api/score", { listingId: free, guess: 1 }, { cookies }));
+    expect(dailySetTouches()).toBe(before);
+  });
+});
+
 describe("PATCH /api/games/[id]", () => {
   it("can't overwrite a daily attempt's server total", async () => {
     h.session = { user: { id: "u1" } };
@@ -135,16 +184,83 @@ describe("/api/listings and /api/listings/batch", () => {
 });
 
 describe("POST /api/user/daily", () => {
-  const body = (lastPlayedDateET: string) => ({
-    lastPlayedDateET, currentStreak: 99, bestStreak: 99, played: 999, history: [], distribution: {},
+  // DAILY7_START_NUMBER=200 → cutover date 2026-11-25
+  const body = (lastPlayedDateET: string | null, over: Record<string, unknown> = {}) => ({
+    lastPlayedDateET, lastResult: null, currentStreak: 9999, bestStreak: 9999, played: 99_999, history: [], distribution: {},
+    ...over,
   });
+  const post = (b: unknown) => userDailyPOST(req("/api/user/daily", b));
+  const legacyResult = { dailyNumber: 199, accuracy: 80, bucket: "80" }; // v1 shape
+
+  /** Play today's seven houses as u1, so the server credits the streak. */
+  async function serverCredit() {
+    h.session = { user: { id: "u1" } };
+    await attemptPOST(req("/api/daily/attempt", {}));
+    const answers = db.state.dailySets.get(DAY)!.answers as number[];
+    for (let k = 1; k <= 7; k++) {
+      expect((await guessPOST(req("/api/daily/guess", { round: k, guess: answers[k - 1] }))).status).toBe(200);
+    }
+    const row = { ...db.state.udp.get("u1")! };
+    expect((row.lastResult as { v: number }).v).toBe(2);
+    return row;
+  }
+
   it("409 server_owned for progress dated on/after the cutover; earlier imports still accepted", async () => {
     h.session = { user: { id: "u1" } };
-    // DAILY7_START_NUMBER=200 → cutover date 2026-11-25
-    expect((await userDailyPOST(req("/api/user/daily", body("2026-11-25")))).status).toBe(409);
-    expect(await (await userDailyPOST(req("/api/user/daily", body("2026-12-07")))).json()).toEqual({ error: "server_owned" });
+    expect((await post(body("2026-11-25"))).status).toBe(409);
+    expect(await (await post(body("2026-12-07"))).json()).toEqual({ error: "server_owned" });
     expect(db.state.udp.size).toBe(0);
-    const ok = await userDailyPOST(req("/api/user/daily", body("2026-11-24")));
+    const ok = await post(body("2026-11-24"));
     expect(ok.status).toBe(200);
+  });
+
+  it("once the server has credited the row, every client write is 409: pre-cutover, null, future dates", async () => {
+    const credited = await serverCredit();
+    for (const date of ["2026-11-24", "2025-01-01", null, "2026-12-31"]) {
+      const res = await post(body(date));
+      expect(res.status).toBe(409);
+      expect(await res.json()).toEqual({ error: "server_owned" });
+    }
+    const omitted = body(null) as Record<string, unknown>;
+    delete omitted.lastPlayedDateET;
+    expect((await post(omitted)).status).toBe(409);
+    // nothing overwritten: streak, v2 result and history are the server's
+    expect(db.state.udp.get("u1")).toEqual(credited);
+  });
+
+  it("a row carrying a cutover-or-later day is server-owned even with a legacy result (late credit)", async () => {
+    h.session = { user: { id: "u1" } };
+    db.state.udp.set("u1", { userId: "u1", ...body("2026-12-08", { lastResult: legacyResult, currentStreak: 3, played: 10 }) });
+    expect((await post(body("2026-11-24"))).status).toBe(409);
+    expect(db.state.udp.get("u1")!.currentStreak).toBe(3);
+  });
+
+  it("a client can't write a v2 (server-format) result, whatever the date", async () => {
+    h.session = { user: { id: "u1" } };
+    const forged = { v: 2, dailyNumber: 199, dateET: "2026-11-24", accuracy: 100, streakBefore: { lastPlayedDateET: null, currentStreak: 9998 } };
+    expect((await post(body("2026-11-24", { lastResult: forged }))).status).toBe(409);
+    expect((await post(body(null, { lastResult: forged }))).status).toBe(409);
+    expect(db.state.udp.size).toBe(0);
+  });
+
+  it("a fresh, not-server-owned row keeps the legacy import behaviour", async () => {
+    h.session = { user: { id: "u1" } };
+    db.state.udp.set("u1", { userId: "u1", ...body("2026-11-20", { lastResult: legacyResult, currentStreak: 2, bestStreak: 7, played: 10 }) });
+    const ok = await post(body("2026-11-24", { lastResult: legacyResult, currentStreak: 3, bestStreak: 3, played: 11 }));
+    expect(ok.status).toBe(200);
+    expect(db.state.udp.get("u1")).toMatchObject({ lastPlayedDateET: "2026-11-24", currentStreak: 3, bestStreak: 7, played: 11 });
+    expect((await post(body(null, { played: 12 }))).status).toBe(200); // null date still accepted pre-credit
+    expect((await post(body("2026-11-24", { played: 5 }))).status).toBe(400); // anti-rollback unchanged
+    // the import and the check share the server credit's per-user lock
+    expect(db.touched).toContain("$transaction");
+    expect(db.touched).toContain("$executeRaw");
+  });
+
+  it("the server credit still lands on a legacy-imported row and then owns it", async () => {
+    h.session = { user: { id: "u1" } };
+    expect((await post(body("2026-11-24", { currentStreak: 4, bestStreak: 4, played: 10 }))).status).toBe(200);
+    const credited = await serverCredit();
+    expect(credited).toMatchObject({ lastPlayedDateET: DATE_ET, played: 11 });
+    expect((await post(body("2026-11-24", { played: 12 }))).status).toBe(409);
   });
 });

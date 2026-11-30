@@ -5,7 +5,7 @@ import { prisma } from "@/lib/db";
 import { answerPrice } from "@/lib/answer-price";
 import { scoreGuess, accuracyFromGuess } from "@/lib/scoring";
 import { getReaction, getSubReaction } from "@/lib/reactions";
-import { guardedListingIds } from "@/lib/daily/guard";
+import { guardViewer, guardedListingIds } from "@/lib/daily/guard";
 
 export const dynamic = "force-dynamic";
 
@@ -41,7 +41,8 @@ export async function POST(req: NextRequest) {
   // STAFF_FLAG_TOKEN are unset, so this route is unchanged in prod today.
   let guarded: Set<string> | null;
   try {
-    guarded = await guardedListingIds(prisma);
+    const now = Date.now();
+    guarded = await guardedListingIds(prisma, now, process.env, guardViewer(req, now));
   } catch {
     return NextResponse.json({ error: "db error" }, { status: 500 });
   }

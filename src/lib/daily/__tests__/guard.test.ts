@@ -1,10 +1,11 @@
 /** Which daily sets are guarded, and when (spec daily-7 §6, §8; grace §3). */
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import {
-  DAY_GRACE_MS, __resetGuardCacheForTests, dailyClock, guardedDailyNumbers, guardedListingIds,
-  guardedSets, revealedDailyAnswers,
+  DAY_GRACE_MS, PREVIEW_MISS_TTL_MS, PUBLIC_VIEWER, __resetGuardCacheForTests, dailyClock, guardViewer,
+  guardedDailyNumbers, guardedListingIds, guardedSets, rememberFrozenSet, revealedDailyAnswers,
 } from "../guard";
 import { etMidnightUtcMs } from "../service";
+import { STAFF_COOKIE, signStaffCookie } from "@/lib/flags";
 
 vi.mock("@/lib/db", () => ({ prisma: {} }));
 
@@ -37,10 +38,27 @@ describe("guardedDailyNumbers", () => {
     expect(guardedDailyNumbers(MIDNIGHT + DAY_GRACE_MS, { DAILY7_START_NUMBER: "200" })).toEqual([213]);
   });
 
-  it("preview sets are guarded whenever staff previews are possible", () => {
-    expect(guardedDailyNumbers(NOON, { STAFF_FLAG_TOKEN: TOKEN })).toEqual([1_000_212]);
-    expect(guardedDailyNumbers(NOON, { STAFF_FLAG_TOKEN: "short" })).toEqual([]);
-    expect(guardedDailyNumbers(MIDNIGHT, { STAFF_FLAG_TOKEN: TOKEN, DAILY7_START_NUMBER: "1" })).toEqual([213, 212, 1_000_213, 1_000_212]);
+  it("preview sets are guarded for the staff preview session only", () => {
+    const staff = { staff: true };
+    expect(guardedDailyNumbers(NOON, { STAFF_FLAG_TOKEN: TOKEN }, staff)).toEqual([1_000_212]);
+    expect(guardedDailyNumbers(NOON, { STAFF_FLAG_TOKEN: "short" }, staff)).toEqual([]);
+    expect(guardedDailyNumbers(MIDNIGHT, { STAFF_FLAG_TOKEN: TOKEN, DAILY7_START_NUMBER: "1" }, staff)).toEqual([213, 212, 1_000_213, 1_000_212]);
+    // every other player: no preview set, so nothing at all while DAILY7_START_NUMBER is unset
+    expect(guardedDailyNumbers(NOON, { STAFF_FLAG_TOKEN: TOKEN })).toEqual([]);
+    expect(guardedDailyNumbers(NOON, { STAFF_FLAG_TOKEN: TOKEN }, PUBLIC_VIEWER)).toEqual([]);
+    expect(guardedDailyNumbers(MIDNIGHT, { STAFF_FLAG_TOKEN: TOKEN, DAILY7_START_NUMBER: "1" })).toEqual([213, 212]);
+  });
+});
+
+describe("guardViewer", () => {
+  const reqWith = (value?: string) => ({ cookies: { get: (n: string) => (n === STAFF_COOKIE && value ? { value } : undefined) } });
+  it("staff only with a valid gtp_staff cookie signed by the configured token", () => {
+    const env = { STAFF_FLAG_TOKEN: TOKEN };
+    const good = signStaffCookie(NOON, env)!.value;
+    expect(guardViewer(reqWith(good), NOON, env)).toEqual({ staff: true });
+    expect(guardViewer(reqWith(), NOON, env)).toEqual({ staff: false });
+    expect(guardViewer(reqWith(good.slice(0, -1) + "0"), NOON, env)).toEqual({ staff: false });
+    expect(guardViewer(reqWith(good), NOON, {})).toEqual({ staff: false }); // token unset revokes
   });
 });
 
@@ -69,6 +87,49 @@ describe("guardedSets / guardedListingIds", () => {
     expect(await guardedListingIds(db, NOON, env)).toEqual(new Set(["a", "b"])); // guarded on the very next call
     expect(await guardedListingIds(db, NOON, env)).toEqual(new Set(["a", "b"]));
     expect(findMany).toHaveBeenCalledTimes(2); // third call served from cache
+  });
+
+  it("STAFF_FLAG_TOKEN set: other players' requests do no DailySet query at all, even with a frozen preview", async () => {
+    const { db, findMany } = fakeDb([{ dailyNumber: 1_000_212, listingIds: ["p1", "p2"] }]);
+    const env = { STAFF_FLAG_TOKEN: TOKEN };
+    for (let i = 0; i < 5; i++) expect(await guardedListingIds(db, NOON, env)).toBeNull();
+    expect(findMany).not.toHaveBeenCalled();
+    // with seven-house days on, the live set is the only lookup, and it is cached once frozen
+    const env7 = { ...env, DAILY7_START_NUMBER: "200" };
+    rememberFrozenSet(212, ["a"]);
+    expect(await guardedListingIds(db, NOON, env7)).toEqual(new Set(["a"]));
+    expect(findMany).not.toHaveBeenCalled();
+  });
+
+  it("staff: a missing preview set is negative-cached for PREVIEW_MISS_TTL_MS; a freeze here is seen at once", async () => {
+    const rows: { dailyNumber: number; listingIds: string[] }[] = [];
+    const { db, findMany } = fakeDb(rows);
+    const env = { STAFF_FLAG_TOKEN: TOKEN };
+    const staff = { staff: true };
+    expect(await guardedListingIds(db, NOON, env, staff)).toEqual(new Set());
+    expect(await guardedListingIds(db, NOON + 1_000, env, staff)).toEqual(new Set());
+    expect(findMany).toHaveBeenCalledTimes(1); // the miss is remembered
+    rows.push({ dailyNumber: 1_000_212, listingIds: ["p1"] }); // frozen by another instance
+    expect(await guardedListingIds(db, NOON + PREVIEW_MISS_TTL_MS - 1, env, staff)).toEqual(new Set());
+    expect(await guardedListingIds(db, NOON + PREVIEW_MISS_TTL_MS, env, staff)).toEqual(new Set(["p1"]));
+    expect(findMany).toHaveBeenCalledTimes(2);
+    // a freeze on this instance (freezeDailySet -> rememberFrozenSet) clears the negative entry at once
+    __resetGuardCacheForTests();
+    const { db: empty, findMany: emptyFind } = fakeDb([]);
+    expect(await guardedListingIds(empty, NOON, env, staff)).toEqual(new Set());
+    rememberFrozenSet(1_000_212, ["p9"]);
+    expect(await guardedListingIds(empty, NOON + 1, env, staff)).toEqual(new Set(["p9"]));
+    expect(emptyFind).toHaveBeenCalledTimes(1);
+  });
+
+  it("a missing LIVE set is never negative-cached (a just-frozen set is guarded on the next request)", async () => {
+    const rows: { dailyNumber: number; listingIds: string[] }[] = [];
+    const { db, findMany } = fakeDb(rows);
+    const env = { DAILY7_START_NUMBER: "200", STAFF_FLAG_TOKEN: TOKEN };
+    expect(await guardedListingIds(db, NOON, env)).toEqual(new Set());
+    rows.push({ dailyNumber: 212, listingIds: ["a"] });
+    expect(await guardedListingIds(db, NOON + 1, env)).toEqual(new Set(["a"]));
+    expect(findMany).toHaveBeenCalledTimes(2);
   });
 });
 

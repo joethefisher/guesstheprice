@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { auth } from "@/lib/auth";
 import { prisma } from "@/lib/db";
-import { revealedDailyAnswers } from "@/lib/daily/guard";
+import { guardViewer, revealedDailyAnswers } from "@/lib/daily/guard";
 
 export const dynamic = "force-dynamic";
 
@@ -133,7 +133,8 @@ export async function POST(req: NextRequest) {
   if (hasScore) {
     let gate: Map<string, number | null> | null;
     try {
-      gate = await revealedDailyAnswers(prisma, userId, [listingId]);
+      const now = Date.now();
+      gate = await revealedDailyAnswers(prisma, userId, [listingId], now, process.env, guardViewer(req, now));
     } catch {
       return NextResponse.json({ error: "save failed" }, { status: 500 });
     }

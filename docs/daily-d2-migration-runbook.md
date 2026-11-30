@@ -156,3 +156,32 @@ Server env, in this order (all server-only, never `NEXT_PUBLIC_`):
    `Game` rows to whatever database that deployment points at.
 4. Last: `DAILY7_START_NUMBER` (D5, after D4 is verified on the staff
    preview). Unset it to roll back: later days go back to single house.
+
+### Answer-leak guard: cost and scope (`src/lib/daily/guard.ts`)
+
+- **Live sets** (`n >= DAILY7_START_NUMBER`) are guarded for every player.
+  A frozen set is cached per instance for its life, so once the day's set
+  exists (`/api/daily` freezes it on the day's first request) the guard on
+  `/api/score`, `/api/listings(+batch)` and `/api/saved(+migrate)` costs
+  no query. A *missing* live set is re-queried on every request on
+  purpose: another instance may have just frozen it, and a negative cache
+  could unguard it there. Expect one `DailySet` lookup per guarded request
+  only between midnight ET and the first `/api/daily` of the day.
+- **Preview sets** (`1_000_000 + n`) are guarded only for the preview
+  session: a request with a valid `gtp_staff` cookie. Setting
+  `STAFF_FLAG_TOKEN` adds **no** query to anyone else's requests, and a
+  staff preview never pulls its seven houses out of other players' free
+  play. For staff, a missing preview set is negative-cached for 60 s
+  (`PREVIEW_MISS_TTL_MS`); the instance that freezes it guards it at once.
+- If score/listings p95 rises after cutover, check `DailySet` query counts
+  first: steady state must be zero per request.
+
+### `/api/user/daily` after cutover
+
+With `DAILY7_START_NUMBER` set, the route is import-only and refuses
+(`409 server_owned`) any write once the stored row is server-owned (a v2
+result, or a day on/after the cutover), whatever date the client sends,
+including `null`. It also refuses a client-sent v2 result. The check and
+the write take the same per-user advisory lock as the server credit
+(`lockUserProgress`), so a racing import can't land after a credit. With
+the flag unset the route runs its pre-D2 code path unchanged.

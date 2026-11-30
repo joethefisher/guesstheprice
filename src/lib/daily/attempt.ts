@@ -225,6 +225,15 @@ const ATTEMPT_SELECT = {
 type AttemptRow = Prisma.GameGetPayload<{ select: typeof ATTEMPT_SELECT }>;
 
 type Tx = Prisma.TransactionClient;
+
+/**
+ * Serialise every write to one user's UserDailyProgress row for the rest of
+ * `tx`: the server credit here and the legacy client import in
+ * /api/user/daily take the same lock, so neither can overwrite the other.
+ */
+export async function lockUserProgress(tx: Pick<Tx, "$executeRaw">, userId: string): Promise<void> {
+  await tx.$executeRaw`SELECT pg_advisory_xact_lock(${LOCK_PROGRESS}::int, hashtext(${userId}))`;
+}
 type Db = PrismaClient;
 
 function isUniqueViolation(e: unknown): boolean {
@@ -529,7 +538,7 @@ const EMPTY_PROGRESS_ROW = {
 
 /** Credit `result` to the user's UserDailyProgress for the set's day, inside `tx`. */
 async function creditStreak(tx: Tx, userId: string, result: DailyResultV2): Promise<ProgressSummary> {
-  await tx.$executeRaw`SELECT pg_advisory_xact_lock(${LOCK_PROGRESS}::int, hashtext(${userId}))`;
+  await lockUserProgress(tx, userId);
   const row = await tx.userDailyProgress.findUnique({ where: { userId } });
   const before = progressFromRow(row ?? EMPTY_PROGRESS_ROW);
   const stamped: DailyResultV2 = {

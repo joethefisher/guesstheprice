@@ -23,6 +23,7 @@ import { Prisma, type PrismaClient } from "@prisma/client";
 import { PLAYABLE_SQL } from "@/lib/listing-fetch";
 import { answerPrice } from "@/lib/answer-price";
 import { DAILY_PREVIEW_OFFSET } from "@/lib/flags";
+import { rememberFrozenSet } from "@/lib/daily/guard";
 
 export const SEED_VERSION = 2;
 export const DAILY_SET_SIZE = 7;
@@ -129,7 +130,7 @@ export async function freezeDailySet(
   }
 
   const existing = await db.dailySet.findUnique({ where: { dailyNumber }, select: SET_PUBLIC_SELECT });
-  if (existing) return checkDate(existing, dateET);
+  if (existing) return frozen(checkDate(existing, dateET));
 
   if (!opts.secret) throw new DailySetError("no_secret");
   const catalog = await db.$queryRaw<CatalogEntry[]>(
@@ -152,7 +153,13 @@ export async function freezeDailySet(
   });
   const row = await db.dailySet.findUnique({ where: { dailyNumber }, select: SET_PUBLIC_SELECT });
   if (!row) throw new DailySetError("snapshot_failed");
-  return checkDate(row, dateET);
+  return frozen(checkDate(row, dateET));
+}
+
+/** Tell the answer-leak guard about a frozen set, so this instance guards it at once. */
+function frozen(row: DailySetPublic): DailySetPublic {
+  rememberFrozenSet(row.dailyNumber, row.listingIds);
+  return row;
 }
 
 function checkDate(row: DailySetPublic, dateET: string): DailySetPublic {

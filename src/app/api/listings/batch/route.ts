@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { fetchListingsBatch } from "@/lib/listing-fetch";
 import { prisma } from "@/lib/db";
-import { guardedListingIds } from "@/lib/daily/guard";
+import { guardViewer, guardedListingIds } from "@/lib/daily/guard";
 
 export const dynamic = "force-dynamic";
 
@@ -21,7 +21,8 @@ export async function GET(req: NextRequest) {
   const count = parseInt(req.nextUrl.searchParams.get("count") ?? "5", 10) || 5;
   let daily: Set<string> | null = null;
   try {
-    daily = await guardedListingIds(prisma);
+    const now = Date.now();
+    daily = await guardedListingIds(prisma, now, process.env, guardViewer(req, now));
   } catch {
     daily = null; // fail open: /api/score still refuses guarded houses
   }

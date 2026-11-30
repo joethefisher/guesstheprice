@@ -3,7 +3,7 @@ import { z } from "zod";
 import { Prisma } from "@prisma/client";
 import { auth } from "@/lib/auth";
 import { prisma } from "@/lib/db";
-import { revealedDailyAnswers } from "@/lib/daily/guard";
+import { guardViewer, revealedDailyAnswers } from "@/lib/daily/guard";
 
 export const dynamic = "force-dynamic";
 
@@ -89,10 +89,14 @@ export async function POST(req: NextRequest) {
   // revealed it. Null (no DB query) while the daily flags are unset.
   let gate: Map<string, number | null> | null;
   try {
+    const now = Date.now();
     gate = await revealedDailyAnswers(
       prisma,
       userId,
       items.filter((i) => i.guess != null).map((i) => i.listingId),
+      now,
+      process.env,
+      guardViewer(req, now),
     );
   } catch {
     return NextResponse.json({ error: "migration failed" }, { status: 500 });
