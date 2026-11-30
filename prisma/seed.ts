@@ -1,6 +1,7 @@
 import { PrismaClient } from "@prisma/client";
 import { readFileSync } from "fs";
 import { join } from "path";
+import { resolveMetro } from "../src/lib/markets/metros";
 
 const prisma = new PrismaClient();
 
@@ -62,6 +63,8 @@ async function main() {
         soldDate: l.soldDate ? new Date(l.soldDate) : undefined,
         isSold: false,
         qualityScore: 80,
+        metro: resolveMetro({ city: l.city, state: l.state, zipCode: l.zipCode }),
+        lastSeenAt: new Date(),
         photos: {
           create: l.photos.map((url, i) => ({
             url,

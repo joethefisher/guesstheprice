@@ -49,6 +49,15 @@ model Listing {
   qualityScore    Int      @default(50) // 0-100, used to filter low-quality listings
   lastShownAt     DateTime? // for rotation freshness
 
+  // ── Market modes (spec market-modes §6) ──
+  // MetroId from src/lib/markets/metros.ts (resolveMetro of this row's
+  // city/state/zipCode); null = in no defined metro. Set at persist time and
+  // by scripts/backfill-metro.ts (re-run it after every METRO_MAP_VERSION bump).
+  metro           String?
+  // Last ingest that saw it for sale (set on persist create AND update).
+  // Null = not seen since this column landed: treat as ingestedAt.
+  lastSeenAt      DateTime?
+
   // Photos
   photos          Photo[]
 
@@ -64,6 +73,7 @@ model Listing {
   @@index([state, city])
   @@index([soldPrice])
   @@index([listPrice])
+  @@index([metro])
 }
 
 model Photo {
@@ -92,6 +102,10 @@ model Game {
   startedAt       DateTime  @default(now())
   completedAt     DateTime?
   totalScore      Int?
+  // Market mode (spec market-modes §6): null = nationwide, else a MarketId
+  // ("state:CA" | "metro:nyc"). Written from M3 (/api/games); market runs
+  // never rank on a leaderboard (§5).
+  market          String?
 
   // Denormalized aggregates populated at completion. Cheaper than re-joining
   // Round + Listing for profile/leaderboard reads. Nullable so the column

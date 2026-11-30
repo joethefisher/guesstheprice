@@ -1,7 +1,12 @@
 import { PrismaClient } from "@prisma/client";
+import { resolveMetro } from "../../markets/metros";
 import type { MirroredListing } from "../types";
 
-export async function persistOne(listing: MirroredListing, prisma: PrismaClient): Promise<boolean> {
+export async function persistOne(
+  listing: MirroredListing,
+  prisma: PrismaClient,
+  now: () => Date = () => new Date(),
+): Promise<boolean> {
   if (listing.photos.length < 3) return false;
 
   // 30s upper bound; listings with many photos take longer than the 5s default.
@@ -10,12 +15,19 @@ export async function persistOne(listing: MirroredListing, prisma: PrismaClient)
       // Delete existing photos for this external ID (so we can recreate fresh)
       const existing = await tx.listing.findUnique({
         where: { externalId: listing.externalId },
-        select: { id: true },
+        select: { id: true, city: true, state: true, zipCode: true },
       });
 
       if (existing) {
         await tx.photo.deleteMany({ where: { listingId: existing.id } });
       }
+
+      // Market modes (spec market-modes §4.3/§6): metro + lastSeenAt on BOTH
+      // create and update. The update branch never rewrites city/state/zipCode,
+      // so an existing row's metro follows its STORED address: the same input
+      // scripts/backfill-metro.ts uses, so the two can never disagree.
+      const metro = resolveMetro(existing ?? listing);
+      const seenAt = now();
 
       await tx.listing.upsert({
         where: { externalId: listing.externalId },
@@ -23,7 +35,9 @@ export async function persistOne(listing: MirroredListing, prisma: PrismaClient)
           listPrice: listing.listPrice,
           soldPrice: listing.soldPrice,
           qualityScore: listing.qualityScore,
-          updatedAt: new Date(),
+          metro,
+          lastSeenAt: seenAt,
+          updatedAt: seenAt,
           photos: {
             create: listing.photos.map((p) => ({
               url: p.url,
@@ -57,6 +71,8 @@ export async function persistOne(listing: MirroredListing, prisma: PrismaClient)
           isSold: false,
           isActive: true,
           qualityScore: listing.qualityScore,
+          metro,
+          lastSeenAt: seenAt,
           photos: {
             create: listing.photos.map((p) => ({
               url: p.url,
