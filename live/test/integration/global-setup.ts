@@ -15,6 +15,8 @@ declare module "vitest" {
     liveUrl: string;
     tokenSecret: string;
     local: boolean;
+    /** local only: wrangler dev's --persist-to dir (the fuse row is read from it: fuse-row.ts) */
+    persistDir: string;
   }
 }
 
@@ -28,6 +30,7 @@ export default async function setup(project: TestProject) {
     project.provide("liveUrl", remote.replace(/\/$/, ""));
     project.provide("tokenSecret", process.env.LIVE_TOKEN_SECRET);
     project.provide("local", false);
+    project.provide("persistDir", "");
     return;
   }
   const port = Number(process.env.LIVE_PORT ?? 8790);
@@ -58,6 +61,7 @@ export default async function setup(project: TestProject) {
   project.provide("liveUrl", url);
   project.provide("tokenSecret", DEV_TOKEN_SECRET);
   project.provide("local", true);
+  project.provide("persistDir", dir);
   return async () => {
     const pid = child?.pid;
     if (pid) {

@@ -283,11 +283,33 @@ resets, 0 cuts). A reset also reserves `RESET_RESERVE_PER_SOCKET` (3, what each 
 reconnect costs its own bucket, measured) on the offender's bucket for every socket it cuts, so
 its share pays for the reconnects it causes (they are billed to the other players' addresses).
 Staging limits, one address, an 8-player lobby (`reset.test.ts`, router + DO + fuse): back every
-3 s for 10 min, 1 reset, 198 tries refused, its bucket 428 units, the day's total 552; back as
+3 s for 10 min, 1 reset, 198 tries refused, its bucket 428 units, the day's total 554; back as
 soon as each bar ends all day, 32 resets, then it is cut off at its share (5.4 h), and the day
-ends at 1,442 of 5,000 (before the fix: 100 resets in 10 min, and the hard fuse tripped). A
+ends at 1,506 of 5,000 (before the fix: 100 resets in 10 min, and the hard fuse tripped). A
 griefer's spare identities already in the house get one reset each per `BAR_MS`, bounded the same
 way.
+
+**One reset, one reserve (PR #20 review).** The reset awaits the bar's write and the fuse, and
+workerd keeps delivering the zombie's frames meanwhile (a script writes them as fast as TCP takes
+them). Each one used to run the reset again: on `wrangler dev`, 2-10 reserves per reset, and a
+frame that found the fuse batch already handed to a flush aborted at once, cutting that flush and
+the reserve in it (none reached the fuse with it 5-50 ms away; over a day, 113 resets, the
+attacker never cut off, the hard fuse tripped). Now `lateFrame` sets `resetting` before its first
+await and every later late frame returns, and the abort waits for `FuseClient.drain()`: the
+flushes in flight that carry what was batched before the reset, then the rest (each round bounded
+by `FUSE_TIMEOUT_MS`; an unreachable fuse fails open after 3 and the reset still happens).
+Tests: `reset.test.ts` (unit) bursts 300 late frames with the fuse 1-50 ms away, an abort cutting
+every fetch in flight: 1 reset, 1 reserve, in the fuse at the abort; the same all-day attacker
+sending bursts: 29 resets, cut off at 4.9 h, the day at 1,524 of 5,000. `test/integration/reset.test.ts`
+#4 writes 400 frames in one TCP write and reads the fuse row from workerd's own storage: +1
+reserve each time (the old code: +2).
+
+**Reconnect backoff (client contract).** The early-reveal hold runs `RESUME_GRACE_MS` (10 s)
+from the first player's return; partysocket's default retry cap is also 10 s, so a player back
+10.3 s after the cut has forfeited a round with 30+ s left. The P3 client must cap its retry delay
+at `RECONNECT_MAX_DELAY_MS` (4 s, `protocol.ts`; partysocket `maxReconnectionDelay`, and
+`minReconnectionDelay` no higher): a failed first retry and a second one still land inside the
+grace (2 x 4 s + `RECONNECT_HANDSHAKE_MS` 1.5 s < 10 s; `reset.test.ts` "the client contract").
 
 **A reset mid-round** (review 5): it cuts every socket at once, and the first player back used to
 be "every connected player": if they had locked, the round revealed and everyone else scored 0

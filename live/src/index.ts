@@ -66,7 +66,8 @@ export class OpenHouseServer extends DurableObject<Env> {
       hardTripped: () => doFuse.tripped(env.FUSE, budgetOf(env.FUSE_DAILY_BUDGET), Date.now(), 1, ipDailyCap(env)),
       // memory only: the per-bucket totals the last flush brought back
       ipOver: (ipb) => doFuse.ipOver(ipb, ipDailyCap(env), Date.now()),
-      flushFuse: () => doFuse.tripped(env.FUSE, budgetOf(env.FUSE_DAILY_BUDGET), Date.now(), 1, ipDailyCap(env), true).then(() => undefined, () => undefined),
+      // before a reset's ctx.abort(): the flushes in flight, then the rest (fuse.ts drain)
+      flushFuse: () => doFuse.drain(env.FUSE, Date.now(), ipDailyCap(env)).catch(() => false),
       log: (event, data) => console.log(JSON.stringify({ event, ...data })),
     });
     // heartbeats are answered by the edge without waking (or billing) the object; the answer's

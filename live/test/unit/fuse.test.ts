@@ -61,6 +61,110 @@ describe("daily fuse", () => {
   });
 });
 
+/**
+ * drain() is what a reset awaits before ctx.abort() (shell.ts lateFrame): every unit batched before
+ * the call (the reset's reserve) must have REACHED the fuse object, whether it was still in memory
+ * or already handed to a flush in flight. PR #20 review, MAJOR 1.
+ */
+describe("FuseClient.drain (before a reset's abort)", () => {
+  /** a fuse object whose answers the test releases one by one; `fail` makes the next one fail */
+  function gated() {
+    const m = memCounter();
+    const gates: { release: () => void; fail: boolean }[] = [];
+    const landed: number[] = [];
+    const ns: FuseStubNs = {
+      idFromName: () => "g",
+      get: () => ({
+        fetch: async (r) => {
+          const g = { release: () => {}, fail: false };
+          const wait = new Promise<void>((res) => (g.release = res));
+          gates.push(g);
+          await wait;
+          if (g.fail) throw new Error("fuse unreachable");
+          const res = await m.counter.fetch(r, DAY1);
+          landed.push(m.counter.ipUnits("0bbbb"));
+          return res;
+        },
+      }),
+    };
+    return { m, ns, gates, landed, ip: () => m.counter.ipUnits("0bbbb") };
+  }
+  const tick = () => new Promise((r) => setTimeout(r, 0));
+
+  it("the reserve is in a flush already in flight (a message's count took the batch): drain waits for that flush", async () => {
+    const g = gated();
+    const f = new FuseClient(10, 5_000);
+    f.reserve(33, "0bbbb");
+    f.count(10); // due: the next count's flush takes the batch, reserve included
+    const inFlight = f.tripped(g.ns, 5_000, DAY1);
+    await tick();
+    let done = false;
+    const d = f.drain(g.ns, DAY1, 1_000).then((ok) => ((done = true), ok));
+    await tick();
+    expect(done).toBe(false); // the batch is out of memory: "nothing pending" is not "delivered"
+    expect(g.gates).toHaveLength(1); // and it sends nothing of its own: the batch is already on its way
+    g.gates[0].release();
+    expect(await d).toBe(true);
+    expect(g.ip()).toBe(33);
+    await inFlight;
+  });
+
+  it("that flush fails: its batch is back in memory and drain sends it", async () => {
+    const g = gated();
+    const f = new FuseClient(10, 5_000);
+    f.reserve(33, "0bbbb");
+    f.count(10);
+    void f.tripped(g.ns, 5_000, DAY1);
+    await tick();
+    const d = f.drain(g.ns, DAY1, 1_000);
+    g.gates[0].fail = true;
+    g.gates[0].release();
+    for (let i = 0; i < 20 && g.gates.length < 2; i++) await tick();
+    expect(g.gates).toHaveLength(2);
+    g.gates[1].release();
+    expect(await d).toBe(true);
+    expect(g.ip()).toBe(33);
+  });
+
+  it("units batched during the drain (a zombie still sending) don't hold it up: one flush, true", async () => {
+    const g = gated();
+    const f = new FuseClient(10, 5_000);
+    void f.tripped(g.ns, 5_000, DAY1); // the first flush of the isolate
+    await tick();
+    g.gates[0].release();
+    await tick();
+    f.reserve(33, "0bbbb");
+    const d = f.drain(g.ns, DAY1, 1_000);
+    await tick();
+    for (let i = 0; i < 100; i++) f.count(1 / 20, "0bbbb"); // late frames keep arriving
+    g.gates[1].release();
+    expect(await d).toBe(true);
+    expect(g.gates).toHaveLength(2);
+    expect(g.landed[1]).toBe(33);
+  });
+
+  it("the fuse can't be reached: it gives up after tries + 1 fetches and says so (fail open)", async () => {
+    const ns: FuseStubNs = { idFromName: () => "g", get: () => ({ fetch: async () => Promise.reject(new Error("down")) }) };
+    let calls = 0;
+    const counting: FuseStubNs = { idFromName: () => "g", get: () => ({ fetch: (r) => (calls++, ns.get("g").fetch(r)) }) };
+    const f = new FuseClient(10, 5_000);
+    f.reserve(33, "0bbbb");
+    expect(await f.drain(counting, DAY1, 1_000, 2)).toBe(false);
+    expect(calls).toBe(3);
+    // the batch is kept: the next flush that gets through carries it
+    const m = memCounter();
+    expect(await f.drain(m.ns, DAY1, 1_000)).toBe(true);
+    expect(m.counter.ipUnits("0bbbb")).toBe(33);
+  });
+
+  it("nothing batched: true at once, no request", async () => {
+    const m = memCounter();
+    const f = new FuseClient(10, 5_000);
+    expect(await f.drain(m.ns, DAY1, 1_000)).toBe(true);
+    expect(m.calls()).toBe(0);
+  });
+});
+
 describe("kill switch", () => {
   it("var ACCEPT_NEW_GAMES=0, or KV key accept_new_games=0, stops new games; KV reads are cached", async () => {
     let reads = 0;

@@ -20,7 +20,7 @@ import { FuseClient, FuseCounter, NEW_GAME_SHARE, utcDay, type FuseStubNs } from
 import { KillSwitch } from "../../src/killswitch";
 import { refusalResponse, type Refusal } from "../../src/refusal";
 import { signTicket } from "../../src/ticket";
-import { CLOSE, GUESS_GRACE_MS, IDLE_EXPIRE_MS, MAX_PLAYERS, RESUME_GRACE_MS, REVEAL_MS, type ClientMsg } from "../../src/protocol";
+import { CLOSE, GUESS_GRACE_MS, IDLE_EXPIRE_MS, MAX_PLAYERS, RECONNECT_HANDSHAKE_MS, RECONNECT_MAX_DELAY_MS, RESUME_GRACE_MS, REVEAL_MS, type ClientMsg } from "../../src/protocol";
 import type { EngineState } from "../../src/engine";
 import type { Player } from "../../src/ticket";
 
@@ -300,6 +300,26 @@ describe("review 5, MAJOR 2: a reset mid-round no longer forfeits it", () => {
     expect(results(h)).toEqual({ [ids.a]: 500_000, [ids.b]: 400_000, [ids.c]: 600_000, [ids.z]: null });
   });
 
+  it("PR #20 review MINOR 2, the client contract: a player whose second retry lands (2 x RECONNECT_MAX_DELAY_MS + RECONNECT_HANDSHAKE_MS after the cut) still guesses; one at partysocket's default 10 s cap doesn't", async () => {
+    const worst = 2 * RECONNECT_MAX_DELAY_MS + RECONNECT_HANDSHAKE_MS;
+    expect(worst).toBeLessThan(RESUME_GRACE_MS);
+    for (const back of [worst, 10_300]) {
+      const h = house();
+      const { z, ids } = await midRound(h);
+      await reset(h, z);
+      // the first player back wakes the house and the grace runs from there: at the earliest, the
+      // cut itself (a client retrying at once), the worst case for everyone else
+      const cut = h.clock.now;
+      await h.join("a:blake", "Blake", { ipb: IPB.g1 });
+      await h.advance(cut + back - h.clock.now);
+      const c2 = await h.join("a:casey", "Casey", { ipb: IPB.g2 });
+      if (c2.last("welcome")!.snapshot.phase === "round") await h.send(c2, { type: "guess", n: 1, value: 600_000 });
+      await h.advance(RESUME_GRACE_MS);
+      console.log(`[reset] MINOR 2: Casey back ${back} ms after the cut: guess ${results(h)[ids.c]}`);
+      expect(results(h)[ids.c]).toBe(back === worst ? 600_000 : null);
+    }
+  });
+
   it("nobody else comes back: the round reveals at the grace's end (one alarm), not at endsAt", async () => {
     const h = house();
     const { z, ids } = await midRound(h);
@@ -451,13 +471,37 @@ const ORIGIN = "https://pricetag-9gjyeu5sn-foralice.vercel.app";
  * Review 5 probe B's world, staging config: the router (rate limiters, ticket, fuse batch, per-IP
  * share) → OpenHouseServer as index.ts runs it (a refusal = refusalResponse, the router closes the
  * client's socket itself) on a FakeCtx that ctx.abort() resets → the fuse object (FuseCounter).
+ *
+ * ctx.abort() as workerd runs it (PR #20 review): nothing the aborted instance does afterwards
+ * happens (its count/reserve/log calls are dropped), every fuse fetch of the Durable Object side
+ * still in flight is cut and the units it carried are gone, and so is the isolate's batch (a fresh
+ * FuseClient: the pessimistic case). `fuseMs` = how far the fuse object is from the Durable Object.
  */
-function world() {
+function world(o: { fuseMs?: () => number; fuseDown?: () => boolean } = {}) {
   const clock = { now: DAY };
   const store = new Map<string, unknown>();
   const counter = new FuseCounter({ get: async <T,>(k: string) => store.get(k) as T | undefined, put: async (k, v) => void store.set(k, v) });
   const ns: FuseStubNs = { idFromName: () => "global", get: () => ({ fetch: (r) => counter.fetch(r, clock.now) }) };
   const houses = new Map<string, { ctx: FakeCtx; shell: OpenHouseShell | null }>();
+  const abortsSoFar = () => [...houses.values()].reduce((t, l) => t + l.ctx.aborts.length, 0);
+  /** the Durable Object side's fuse stub: `fuseMs` away, and cut by an abort while in flight */
+  const doNs: FuseStubNs = {
+    idFromName: () => "global",
+    get: () => ({
+      fetch: async (r) => {
+        const epoch = abortsSoFar();
+        const ms = o.fuseMs?.() ?? 0;
+        if (ms > 0) await new Promise((res) => setTimeout(res, ms));
+        if (o.fuseDown?.()) throw new Error("fuse unreachable");
+        if (abortsSoFar() !== epoch) throw new Error("cut by ctx.abort()");
+        return counter.fetch(r, clock.now);
+      },
+    }),
+  };
+  /** reserve() calls that ran (an aborted instance's don't), and the fuse row when each abort ran */
+  const reserves: { n: number; ipb: string }[] = [];
+  const atAbort: { ip: Record<string, number> }[] = [];
+  const logs: { event: string; data?: Record<string, unknown> }[] = [];
   const env: RouterEnv = {
     OPEN_HOUSE: { idFromName: (n) => n, get: (id) => ({ fetch: (req) => doFetch(id as string, req) }) },
     FUSE: ns,
@@ -471,47 +515,85 @@ function world() {
     RL_SOCKET_GLOBAL_PER_MIN: "600",
   };
   const cap = ipDailyCap(env);
-  const doFuse = new FuseClient(10, 5_000); // index.ts doFuse
+  let doFuse = new FuseClient(10, 5_000); // index.ts doFuse
   const flushes: Promise<unknown>[] = [];
   let ids = 0;
   let aborts = 0;
-  const mk = (ctx: FakeCtx) =>
-    new OpenHouseShell(ctx, {
+  const mk = (ctx: FakeCtx) => {
+    // this instance's isolate batch; after its abort it does nothing more (workerd)
+    const f = doFuse;
+    const epoch = ctx.aborts.length;
+    const live = () => ctx.aborts.length === epoch;
+    return new OpenHouseShell(ctx, {
       now: () => clock.now,
       id: () => `id${++ids}`,
       dealer: fixtureDealer(),
       persistResults: false,
       env: "staging",
       count: (n, ipb) => {
-        doFuse.count(n, ipb);
-        flushes.push(doFuse.tripped(ns, BUDGET, clock.now, 1, cap));
+        if (!live()) return;
+        f.count(n, ipb);
+        flushes.push(f.tripped(doNs, BUDGET, clock.now, 1, cap));
       },
-      reserve: (n, ipb) => doFuse.reserve(n, ipb),
-      hardTripped: () => doFuse.tripped(ns, BUDGET, clock.now, 1, cap),
-      ipOver: (ipb) => doFuse.ipOver(ipb, cap, clock.now),
-      flushFuse: () => doFuse.tripped(ns, BUDGET, clock.now, 1, cap, true).then(() => undefined),
+      reserve: (n, ipb) => {
+        if (!live()) return;
+        reserves.push({ n, ipb });
+        f.reserve(n, ipb);
+      },
+      hardTripped: () => f.tripped(doNs, BUDGET, clock.now, 1, cap),
+      ipOver: (ipb) => f.ipOver(ipb, cap, clock.now),
+      flushFuse: () => f.drain(doNs, clock.now, cap),
+      log: (event, data) => void (live() && logs.push({ event, data })),
     });
-  /** one event as workerd runs it; a reset drops the instance */
+  };
+  const newCtx = () => {
+    const ctx = new FakeCtx();
+    const abort = ctx.abort.bind(ctx);
+    ctx.abort = (reason?: string) => {
+      // what the fuse object holds at the moment of the abort (anything still in flight is cut)
+      atAbort.push({ ip: { ...((store.get("count") as { ip?: Record<string, number> } | undefined)?.ip ?? {}) } });
+      abort(reason);
+    };
+    return ctx;
+  };
+  /** one event as workerd runs it; a reset drops the instance (and the isolate's fuse batch) */
   const ev = async (code: string, fn: (s: OpenHouseShell) => Promise<void>): Promise<"ok" | "aborted"> => {
     let l = houses.get(code);
-    if (!l) houses.set(code, (l = { ctx: new FakeCtx(), shell: null }));
+    if (!l) houses.set(code, (l = { ctx: newCtx(), shell: null }));
     if (!l.shell) {
       l.shell = mk(l.ctx);
       await l.shell.load();
       await l.shell.settled();
     }
+    const s = l.shell;
     try {
-      await fn(l.shell);
-      await l.shell.settled();
+      await fn(s);
+      await s.settled();
       return "ok";
     } catch (e) {
       if (!(e instanceof AbortedError)) throw e;
-      l.shell = null;
+      if (l.shell === s) {
+        l.shell = null;
+        doFuse = new FuseClient(10, 5_000);
+      }
       aborts++;
       return "aborted";
     } finally {
       await Promise.all(flushes.splice(0));
     }
+  };
+  /**
+   * `n` frames from `ws` back to back, as a script writes them into its TCP socket: each is
+   * delivered while the earlier ones are still awaiting (storage, the fuse), until the socket is cut.
+   */
+  const burst = async (code: string, ws: FakeWs, n: number): Promise<{ res: "ok" | "aborted"; delivered: number }> => {
+    const ps: Promise<"ok" | "aborted">[] = [];
+    for (let i = 0; i < n && !ws.gone; i++) {
+      ps.push(ev(code, (s) => s.message(ws, JSON.stringify({ type: "ping", t: i }))));
+      await new Promise((r) => setImmediate(r));
+    }
+    const rs = await Promise.all(ps);
+    return { res: rs.includes("aborted") ? "aborted" : "ok", delivered: ps.length };
   };
   const sockets: FakeWs[] = [];
   /** OpenHouseServer.fetch (index.ts) */
@@ -572,8 +654,11 @@ function world() {
     const row = store.get("count") as { ip?: Record<string, number> } | undefined;
     return row?.ip?.[await ipBucket(SECRET, utcDay(clock.now), ipKey(ip))] ?? 0;
   };
-  return { clock, open, send, tick, fuseTotal, ipUnits, get aborts() {
+  const bucketOf = (ip: string) => ipBucket(SECRET, utcDay(clock.now), ipKey(ip));
+  return { clock, open, send, burst, tick, fuseTotal, ipUnits, bucketOf, reserves, atAbort, logs, store, get aborts() {
     return aborts;
+  }, get doFuse() {
+    return doFuse;
   } };
 }
 
@@ -583,10 +668,15 @@ function world() {
  * once (flood → 4029, LATE_MAX frames), then tries again every `every` ms: when the object
  * accepts it (its bar over), it resets again.
  */
-async function attack(o: { minutes: number; every: number; delay?: number; N?: number }) {
+async function attack(o: { minutes: number; every: number; delay?: number; N?: number; burst?: number }) {
   const N = o.N ?? 8;
   const delay = o.delay ?? 3_000;
-  const w = world();
+  // a burst zombie (PR #20 review): its late frames back to back, the fuse 5-50 ms away meanwhile
+  let inBurst = false;
+  let seed = 7;
+  const rand = () => ((seed = (seed * 1103515245 + 12345) % 2 ** 31) / 2 ** 31);
+  const w = world({ fuseMs: () => (inBurst ? 5 + Math.floor(rand() * 46) : 0) });
+  const burstDiffs: number[] = [];
   const CODE = "K7Q4XM";
   const t0 = w.clock.now;
   const honest = Array.from({ length: N }, (_, i) => ({ pk: i === 0 ? "u:host" : `a:guest${i}`, name: `P${i}`, ip: `203.0.113.${i + 1}`, ws: null as FakeWs | null, joins: 0, refused: [] as string[] }));
@@ -617,7 +707,16 @@ async function attack(o: { minutes: number; every: number; delay?: number; N?: n
       accepted++;
       for (let i = 0; i < 12 && !r.ws.closedWith; i++) await w.send(CODE, r.ws, { type: "ping", t: i });
       let res: string = "ok";
-      for (let i = 0; i < LATE_MAX && res === "ok"; i++) res = await w.send(CODE, r.ws, { type: "ping", t: i });
+      if (o.burst) {
+        const zb = await w.bucketOf(Z.ip);
+        const before = w.atAbort.length;
+        const held = ((w.store.get("count") as { ip?: Record<string, number> } | undefined)?.ip ?? {})[zb] ?? 0;
+        inBurst = true;
+        res = (await w.burst(CODE, r.ws, o.burst)).res;
+        inBurst = false;
+        // what this reset's first abort found in the fuse for the attacker, over what it held before
+        if (w.atAbort.length > before) burstDiffs.push(+((w.atAbort[before].ip[zb] ?? 0) - held).toFixed(2));
+      } else for (let i = 0; i < LATE_MAX && res === "ok"; i++) res = await w.send(CODE, r.ws, { type: "ping", t: i });
       if (res === "aborted") resets++;
       await w.tick(delay, alive);
       await bring();
@@ -642,6 +741,8 @@ async function attack(o: { minutes: number; every: number; delay?: number; N?: n
     honestRefused: [...new Set(honest.flatMap((h) => h.refused))].slice(0, 5),
     fuseTotal: await w.fuseTotal(),
     resetsRecorded: resets,
+    reserves: w.reserves.filter((x) => x.n !== NEW_HOUSE_RESERVE).map((x) => x.n),
+    burstDiffs,
   };
 }
 
@@ -672,4 +773,117 @@ describe("review 5, MAJOR 1 through router + DO + fuse (staging limits): what on
     r.honestUnits.slice(1).forEach((u, i) => expect(u).toBe((1 + r.honestCuts[i + 1]) * RESET_RESERVE_PER_SOCKET));
     expect(r.fuseTotal).toBeLessThan(BUDGET * NEW_GAME_SHARE * 0.5);
   }, 300_000);
+
+  it("24 h, the same attacker sending its late frames as one burst, the fuse 5-50 ms away: one reserve per reset, each in the fuse before its abort; same cut-off", async () => {
+    // was (PR #20 review): 113 resets, the attacker never cut off, the day at 5,006 of 5,000
+    const r = await attack({ minutes: 24 * 60 - 5, every: BAR_MS + 1_000, burst: BURST });
+    console.log(`[reset] router+fuse 24 h, burst attacker: resets=${r.resets}; cut off at min ${r.attackerCutOffAtMin}; attacker units=${r.attackerUnits}; day total=${r.fuseTotal} of ${BUDGET}; reserves=${r.reserves.length} (${[...new Set(r.reserves)]}); per-reset reserve in the fuse at the abort, min=${Math.min(...r.burstDiffs)}`);
+    expect(r.reserves).toEqual(Array(r.resets).fill(RESET_RESERVE_PER_SOCKET * 8));
+    expect(r.burstDiffs).toHaveLength(r.resets);
+    for (const d of r.burstDiffs) expect(d).toBeGreaterThanOrEqual(RESET_RESERVE_PER_SOCKET * 8);
+    expect(r.attackerCutOffAtMin).not.toBeNull();
+    expect(r.attackerUnits).toBeLessThanOrEqual(ipDailyCap({ FUSE_DAILY_BUDGET: String(BUDGET) }) + 40);
+    expect(r.honestRefused).toEqual([]);
+    expect(r.honestCuts).toEqual(Array(8).fill(r.resets));
+    expect(r.fuseTotal).toBeLessThan(BUDGET * NEW_GAME_SHARE * 0.5);
+  }, 300_000);
+});
+
+// ---------------------------------------------------------------- PR #20 review, MAJOR 1: a burst zombie
+
+/** late frames a burst zombie gets delivered before its reset (it writes thousands; the fake stops at the cut) */
+const BURST = 300;
+
+/**
+ * The reset path used to run once per late frame, not once per reset: the frames workerd delivers
+ * while the reset awaits the bar's write and the fuse each reserved again, and one that found the
+ * fuse batch already handed to a flush aborted at once, cutting that flush and the reserve in it
+ * (workerd: 2-10 reserves per reset, or none with the fuse 5-50 ms away). Now the reset is decided
+ * before the first await, every later late frame returns, and the abort waits for the reserve to
+ * reach the fuse object (FuseClient.drain).
+ */
+describe("PR #20 review, MAJOR 1: a burst zombie resets the house once, and its reserve reaches the fuse before the abort", () => {
+  /** a 12-player house (11 honest players, each its own address) and the zombie, flooded to its 4029 */
+  async function burstHouse(w: ReturnType<typeof world>, zombies = 1) {
+    const CODE = "K7Q4XM";
+    const honest: FakeWs[] = [];
+    for (let i = 0; i < MAX_PLAYERS - zombies; i++) {
+      const r = await w.open(CODE, i === 0 ? "u:host" : `a:guest${i}`, `P${i}`, `203.0.113.${i + 1}`, i === 0);
+      honest.push(r.ws!);
+    }
+    const zs: { ws: FakeWs; ip: string }[] = [];
+    for (let i = 0; i < zombies; i++) {
+      const ip = `198.51.100.${7 + i}`;
+      const r = await w.open(CODE, `a:zed${i}`, `Zed${i}`, ip);
+      zs.push({ ws: r.ws!, ip });
+    }
+    for (const z of zs) for (let i = 0; i < 12 && !z.ws.closedWith; i++) await w.send(CODE, z.ws, { type: "ping", t: i });
+    for (const z of zs) expect(z.ws.closedWith).toMatchObject({ code: CLOSE.rateLimited });
+    return { CODE, honest, zs };
+  }
+  const held = (w: ReturnType<typeof world>, b: string) => ((w.store.get("count") as { ip?: Record<string, number> } | undefined)?.ip ?? {})[b] ?? 0;
+
+  for (const ms of [1, 5, 20, 50]) {
+    it(`the fuse ${ms} ms away, ${BURST} late frames back to back: 1 reset, 1 reserve (33 units), in the fuse before the abort`, async () => {
+      const w = world({ fuseMs: () => ms });
+      const { CODE, honest, zs } = await burstHouse(w);
+      const zb = await w.bucketOf(zs[0].ip);
+      const before = held(w, zb);
+      const r = await w.burst(CODE, zs[0].ws, BURST);
+      const kept = w.logs.filter((l) => l.event === "closed_socket_kept_sending");
+      console.log(`[reset] burst, fuse ${ms} ms: ${r.delivered} frames delivered; aborts ${w.aborts}; reserves ${JSON.stringify(w.reserves.filter((x) => x.ipb === zb).map((x) => x.n))}; the attacker's bucket at the abort +${(w.atAbort[0]?.ip[zb] ?? 0) - before}; ${JSON.stringify(w.logs.find((l) => l.event === "reset")?.data)}`);
+      expect(r.res).toBe("aborted");
+      expect(r.delivered).toBeGreaterThan(LATE_MAX); // frames kept arriving while the reset waited
+      expect(w.aborts).toBe(1);
+      expect(kept).toHaveLength(1);
+      expect(w.reserves.filter((x) => x.ipb === zb)).toEqual([{ n: RESET_RESERVE_PER_SOCKET * 11, ipb: zb }]);
+      // the fuse object had the reserve when the abort ran (anything still in flight is cut)
+      expect(w.atAbort).toHaveLength(1);
+      expect((w.atAbort[0].ip[zb] ?? 0) - before).toBeGreaterThanOrEqual(RESET_RESERVE_PER_SOCKET * 11);
+      expect(w.logs.find((l) => l.event === "reset")?.data).toEqual({ reserved: 33, fuse: "delivered" });
+      expect(honest.every((h) => h.gone)).toBe(true);
+      // and it stays in the fuse: the day's row, after everything else has flushed
+      expect(await w.ipUnits(zs[0].ip)).toBeGreaterThanOrEqual(RESET_RESERVE_PER_SOCKET * 11);
+    });
+  }
+
+  it("the reset's own bar write tips the batch over FLUSH_EVERY: that flush carries the reserve, and the abort waits for it", async () => {
+    const w = world({ fuseMs: () => 20 });
+    const { CODE, zs } = await burstHouse(w);
+    const zb = await w.bucketOf(zs[0].ip);
+    const before = held(w, zb);
+    // 8.5 units batched: the 20 late frames add 1, the bar's row 1 more (10.5): that row's count
+    // starts a flush (fuse.ts FLUSH_EVERY) holding the reserve, before the reset calls flushFuse
+    const pending = (w.doFuse as unknown as { pending: number }).pending;
+    w.doFuse.count(8.5 - pending);
+    const r = await w.burst(CODE, zs[0].ws, BURST);
+    expect(r.res).toBe("aborted");
+    expect(w.aborts).toBe(1);
+    expect((w.atAbort[0].ip[zb] ?? 0) - before).toBeGreaterThanOrEqual(RESET_RESERVE_PER_SOCKET * 11);
+    expect(await w.ipUnits(zs[0].ip)).toBeGreaterThanOrEqual(RESET_RESERVE_PER_SOCKET * 11);
+  });
+
+  it("two zombies bursting at once: still one reset and one reserve (the first to reach LATE_MAX); the reset cuts both", async () => {
+    const w = world({ fuseMs: () => 20 });
+    const { CODE, zs } = await burstHouse(w, 2);
+    const [r1, r2] = await Promise.all(zs.map((z) => w.burst(CODE, z.ws, BURST)));
+    expect([r1.res, r2.res]).toContain("aborted");
+    expect(w.aborts).toBe(1);
+    expect(w.reserves.filter((x) => x.n !== NEW_HOUSE_RESERVE)).toHaveLength(1);
+    expect(zs.every((z) => z.ws.gone)).toBe(true);
+  });
+
+  it("the fuse unreachable: the reset still happens, once, after a bounded wait (fail open), and says so", async () => {
+    let down = false;
+    const w = world({ fuseMs: () => 5, fuseDown: () => down });
+    const { CODE, zs } = await burstHouse(w);
+    // from now on the Durable Object side can't reach the fuse
+    down = true;
+    const t = Date.now();
+    const r = await w.burst(CODE, zs[0].ws, BURST);
+    expect(r.res).toBe("aborted");
+    expect(w.aborts).toBe(1);
+    expect(Date.now() - t).toBeLessThan(5_000);
+    expect(w.logs.find((l) => l.event === "reset")?.data).toEqual({ reserved: 33, fuse: "unreachable" });
+  });
 });

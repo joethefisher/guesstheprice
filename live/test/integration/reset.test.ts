@@ -12,12 +12,17 @@
  *     reveal the round at once (the others scored 0); now the round waits for them
  *     (RESUME_GRACE_MS) and their guesses count.
  *  3. Nobody else comes back: the alarm reveals the round RESUME_GRACE_MS after the wake.
+ *  4. PR #20 review, MAJOR 1: a zombie writing its late frames in one burst used to run the reset
+ *     once per frame (2-10 reserves, or none when an abort cut the flush carrying it). Now one
+ *     reset, one reserve, and the fuse row (read from workerd's storage) has it.
  */
-import { afterAll, describe, expect, it } from "vitest";
+import { afterAll, describe, expect, inject, it } from "vitest";
 import { generateCode } from "../../src/codes";
-import { CLOSE, RESUME_GRACE_MS } from "../../src/protocol";
-import { LATE_MAX } from "../../src/shell";
+import { CLOSE, MAX_PLAYERS, RESUME_GRACE_MS } from "../../src/protocol";
+import { LATE_MAX, RESET_RESERVE_PER_SOCKET } from "../../src/shell";
+import { BILLED_MSGS_PER_REQUEST } from "../../src/fuse";
 import { BASE, Client, LOCAL, closeAll } from "./client";
+import { readFuseRow } from "./fuse-row";
 import { Zombie } from "./zombie";
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
@@ -157,5 +162,46 @@ describe.runIf(LOCAL)(`review 5: refused before accept, and a reset mid-round @ 
     expect(after).toBeGreaterThan(RESUME_GRACE_MS / 1000 - 1.5);
     expect(after).toBeLessThan(RESUME_GRACE_MS / 1000 + 3);
     b2.ws.close();
+  }, 120_000);
+  it("4. PR #20 review: a burst zombie (its late frames in one TCP write) resets the house once, reserves once, and the reserve is in the fuse when the sockets are cut", async () => {
+    // the reset path used to run once per late frame: 2-10 reserves per reset here, or none (an
+    // abort cut the flush carrying it). The fuse row is read from workerd's own storage.
+    const persist = inject("persistDir");
+    const BURST = 400;
+    const reserve = RESET_RESERVE_PER_SOCKET * (MAX_PLAYERS - 1);
+    const total = (r: { ip: Record<string, number> }) => Object.values(r.ip).reduce((t, u) => t + u, 0); // one address: wrangler dev
+    const rows: string[] = [];
+    for (let run = 1; run <= 3; run++) {
+      const code = generateCode();
+      const players = [await Client.connect(code, `u:r20-host-${run}`, "Avery", { host: true })];
+      await players[0].next("welcome");
+      for (let i = 1; i < MAX_PLAYERS - 1; i++) {
+        const c = await Client.connect(code, `a:r20-g${run}-${i}`, `G${i}`);
+        await c.next("welcome");
+        players.push(c);
+      }
+      const z = await Zombie.connect(code, `a:r20-zed-${run}`, "Zed");
+      await z.until(() => z.you, "welcome");
+      for (let i = 0; i < 15; i++) z.send({ type: "ping", t: i });
+      expect((await z.until(() => z.closeFrame, "close frame")).code).toBe(CLOSE.rateLimited);
+      // the object's fuse batch goes out (index.ts doFuse: every 5 s), so the row read next holds
+      // everything batched so far: from here on, only the reset adds to it
+      await sleep(5_200);
+      players[0].send({ type: "ping", t: 1 });
+      await players[0].next("pong", (m) => m.t === 1, 5_000);
+      await sleep(500);
+      const before = total(readFuseRow(persist)!);
+      const t0 = Date.now();
+      z.burst(BURST, (i) => ({ type: "ping", t: i }));
+      await z.until(() => z.tcpClosedAt, "the reset cutting the zombie's TCP", 15_000);
+      for (const p of players) await p.until(() => p.closed, "player cut by the reset", 10_000);
+      await sleep(300);
+      const diff = +(total(readFuseRow(persist)!) - before).toFixed(2);
+      rows.push(`run ${run}: ${BURST} frames in one write; TCP cut after ${z.tcpClosedAt! - t0} ms; ${players.length} players cut; the address's fuse units +${diff} (one reserve = ${reserve})`);
+      // the reserve reached the fuse, once: + the bar's row + the late frames delivered (1/20 each)
+      expect(diff).toBeGreaterThanOrEqual(reserve);
+      expect(diff).toBeLessThanOrEqual(reserve + 1 + BURST / BILLED_MSGS_PER_REQUEST + 0.5);
+    }
+    for (const r of rows) log(`4 ${r}`);
   }, 120_000);
 });

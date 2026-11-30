@@ -30,7 +30,8 @@
  *    State is already stored (the presence invariant), so the reset loses nothing but sockets;
  *    the other players reconnect (and a round in play waits for them: engine RESUME_GRACE_MS).
  *    Their reconnects are the offender's doing: RESET_RESERVE_PER_SOCKET is reserved on its IP
- *    bucket for each socket the reset cuts.
+ *    bucket for each socket the reset cuts. One reset and one reserve per instance, and the reserve
+ *    reaches the fuse before the abort (lateFrame: `resetting`, flushFuse).
  *  - Refused connects never get a socket here (review 5): connect() decides every refusal (taking
  *    a break, unknown open house, barred, kicked, full, ended) BEFORE ctx.acceptWebSocket and
  *    returns it; index.ts answers it as a plain HTTP response and the Worker closes the client's
@@ -95,8 +96,12 @@ export interface ShellDeps {
   hardTripped?(): Promise<boolean>;
   /** This address has spent its daily share (fuse.ts IP_DAILY_SHARE): its sockets are closed (4029). */
   ipOver?(ipBucket: string): boolean;
-  /** Send this isolate's fuse batch now (before ctx.abort(), which may take the isolate with it). */
-  flushFuse?(): Promise<void>;
+  /**
+   * Before ctx.abort(): wait until everything this isolate batched for the fuse has reached it (the
+   * flushes in flight, then the rest). The abort cuts any fetch still in flight, and the batch it
+   * carried is gone. Resolves true when it all arrived, false when the fuse couldn't be reached.
+   */
+  flushFuse?(): Promise<boolean | void>;
   log?(event: string, data?: Record<string, unknown>): void;
 }
 
@@ -171,6 +176,12 @@ export class OpenHouseShell {
   private pending = new Set<Promise<void>>();
   /** Serializes dispatches across awaits so effects and storage stay in event order. */
   private queue: Promise<void> = Promise.resolve();
+  /**
+   * This instance is resetting itself (lateFrame): set synchronously when the reset is decided,
+   * before its first await, and never cleared (the abort drops the instance). Every late frame
+   * delivered meanwhile returns at once: one reset, one reserve (PR #20 review, MAJOR 1).
+   */
+  private resetting = false;
 
   constructor(readonly ctx: CtxLike, readonly deps: ShellDeps) {}
 
@@ -242,8 +253,17 @@ export class OpenHouseShell {
    * A frame from a socket the shell already closed: never applied. Its peer is ignoring the Close
    * frame and every frame is still billed (1/20 unit), so after LATE_MAX the object bars it here
    * and resets itself, which is the only way workerd cuts one socket's TCP.
+   *
+   * Exactly one reset and one reserve per instance (PR #20 review, MAJOR 1). The reset awaits the
+   * bar's write and the fuse, and workerd delivers more frames meanwhile (a zombie sends them as
+   * fast as TCP takes them): each used to reserve again, and one finding the fuse batch already
+   * handed to a flush aborted at once, cutting that flush and losing the reserve. Now the reset is
+   * decided synchronously (`resetting`, before any await) and every later late frame returns; and
+   * the abort waits for the reserve to REACH the fuse object (flushFuse: the flushes in flight,
+   * then the rest), so an abort can't cut it.
    */
   private async lateFrame(ws: WsLike, a: Attachment & { closing: NonNullable<Attachment["closing"]> }): Promise<void> {
+    if (this.resetting) return;
     a.closing.late++;
     try {
       ws.serializeAttachment(a);
@@ -251,24 +271,31 @@ export class OpenHouseShell {
       /* gone */
     }
     if (a.closing.late < LATE_MAX || !this.ctx.abort) return;
+    this.resetting = true;
     const now = this.deps.now();
     const key = a.pk ?? (a.pid ? this.state?.players.find((p) => p.id === a.pid)?.key : undefined);
     // every other socket the reset cuts comes back: charged to the offender's share now
     const cut = this.ctx.getWebSockets().filter((w) => w !== ws && !readAtt(w)?.closing).length;
-    this.deps.log?.("closed_socket_kept_sending", { code: a.closing.code, late: a.closing.late, since: now - a.closing.at, cut });
-    if (a.ipb && cut) this.deps.reserve?.(RESET_RESERVE_PER_SOCKET * cut, a.ipb);
-    await this.serial(async () => {
-      if (!this.state || this.state.expired) return;
-      const bar: Record<string, number> = {};
-      for (const [k, until] of Object.entries(this.state.shell?.bar ?? {})) if (until > now) bar[k] = until;
-      if (key) bar[`k:${key}`] = now + BAR_MS;
-      if (a.ipb) bar[`i:${a.ipb}`] = now + BAR_MS;
-      this.state = { ...this.state, shell: { ...this.state.shell, bar } };
-      await this.persist(a.ipb);
-    });
-    await this.ctx.storage.sync?.();
-    await this.deps.flushFuse?.();
-    this.ctx.abort?.("a closed socket kept sending");
+    const reserved = a.ipb ? RESET_RESERVE_PER_SOCKET * cut : 0;
+    this.deps.log?.("closed_socket_kept_sending", { code: a.closing.code, late: a.closing.late, since: now - a.closing.at, cut, reserved });
+    if (reserved) this.deps.reserve?.(reserved, a.ipb!);
+    try {
+      await this.serial(async () => {
+        if (!this.state || this.state.expired) return;
+        const bar: Record<string, number> = {};
+        for (const [k, until] of Object.entries(this.state.shell?.bar ?? {})) if (until > now) bar[k] = until;
+        if (key) bar[`k:${key}`] = now + BAR_MS;
+        if (a.ipb) bar[`i:${a.ipb}`] = now + BAR_MS;
+        this.state = { ...this.state, shell: { ...this.state.shell, bar } };
+        await this.persist(a.ipb);
+      });
+      await this.ctx.storage.sync?.();
+      const delivered = await this.deps.flushFuse?.();
+      this.deps.log?.("reset", { reserved, fuse: delivered === undefined ? "none" : delivered ? "delivered" : "unreachable" });
+    } finally {
+      // whatever failed above, the zombie is cut: the bar or the reserve may be missing, never the reset
+      this.ctx.abort?.("a closed socket kept sending");
+    }
   }
 
   /**

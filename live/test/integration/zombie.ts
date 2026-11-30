@@ -10,6 +10,15 @@ import { BASE, SECRET } from "./client";
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
+/** a masked client text frame */
+function frame(m: unknown): Buffer {
+  const p = Buffer.from(JSON.stringify(m));
+  const mask = randomBytes(4);
+  const head = p.length < 126 ? Buffer.from([0x81, 0x80 | p.length]) : Buffer.from([0x81, 0x80 | 126, p.length >> 8, p.length & 255]);
+  const body = Buffer.from(p.map((b: number, i: number) => b ^ mask[i % 4]));
+  return Buffer.concat([head, mask, body]);
+}
+
 /** A raw WebSocket client that never answers a Close frame and can keep sending after one. */
 export class Zombie {
   frames: { at: number; msg: { type: string; [k: string]: unknown } }[] = [];
@@ -83,11 +92,12 @@ export class Zombie {
 
   /** a masked client text frame, sent whether or not the server has closed */
   send(m: unknown) {
-    const p = Buffer.from(JSON.stringify(m));
-    const mask = randomBytes(4);
-    const head = p.length < 126 ? Buffer.from([0x81, 0x80 | p.length]) : Buffer.from([0x81, 0x80 | 126, p.length >> 8, p.length & 255]);
-    const body = Buffer.from(p.map((b: number, i: number) => b ^ mask[i % 4]));
-    if (!this.sock.destroyed) this.sock.write(Buffer.concat([head, mask, body]));
+    if (!this.sock.destroyed) this.sock.write(frame(m));
+  }
+
+  /** `n` frames in ONE write: back to back on the wire, as fast as TCP takes them (PR #20 review) */
+  burst(n: number, m: (i: number) => unknown) {
+    if (!this.sock.destroyed) this.sock.write(Buffer.concat(Array.from({ length: n }, (_, i) => frame(m(i)))));
   }
 
   async until<T>(pick: () => T | null | undefined | false, what: string, ms = 20_000): Promise<T> {

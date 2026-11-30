@@ -165,6 +165,15 @@ export class FuseClient {
   private ipKnown = new Map<string, number>();
   private ipOverSet = new Set<string>();
   private ipDay = "";
+  /**
+   * Batch generations (drain): `gen` numbers the open batch, and each flush takes it as one
+   * generation. A flush that fails puts its units back into the open batch, which then also holds
+   * that older generation's units: `openFrom` is the oldest generation the open batch holds.
+   */
+  private gen = 0;
+  private openFrom = 0;
+  /** flushes in flight → the oldest generation each carries: their units are out of memory until the fuse answers */
+  private inflight = new Map<Promise<number | null>, number>();
   constructor(readonly flushEvery = FLUSH_EVERY, readonly flushMs = FLUSH_MS, readonly timeoutMs = FUSE_TIMEOUT_MS, readonly name = "global") {}
 
   /** Today's count as of the last flush. */
@@ -206,34 +215,80 @@ export class FuseClient {
     if (!ns) return false;
     const due = this.lastFlush === -Infinity || this.pending >= this.flushEvery || (this.pending > 0 && now - this.lastFlush >= this.flushMs) || (force && (this.pending > 0 || this.pendingIp.size > 0));
     if (!due) return false;
+    const n = await this.flush(ns, now, ipCap);
+    return n !== null && n >= limit;
+  }
+
+  /**
+   * Everything batched BEFORE this call has reached the fuse object when it resolves true: the
+   * flushes in flight that carry any of it are awaited (their units are out of memory), and what is
+   * still in the open batch is sent. Units batched during the call don't hold it up (a zombie keeps
+   * sending while the reset waits). Each round waits for one fetch (FUSE_TIMEOUT_MS at most); after
+   * `tries` + 1 rounds the fuse is unreachable and it resolves false (fail open).
+   *
+   * For the reset (shell.ts lateFrame): ctx.abort() cuts every fetch still in flight, and the units
+   * a cut flush carried are gone, the reset's reserve included (PR #20 review, MAJOR 1).
+   */
+  async drain(ns: FuseStubNs | undefined, now: number, ipCap: number, tries = 2): Promise<boolean> {
+    if (!ns) return false;
+    this.rollDay(now);
+    const upTo = this.gen; // everything batched so far is in generations <= upTo
+    for (let round = 0; ; round++) {
+      if (this.oldestUnsent() > upTo) return true;
+      if (round > tries) return false;
+      const carrying = [...this.inflight].filter(([, from]) => from <= upTo).map(([p]) => p);
+      if (carrying.length) await Promise.all(carrying);
+      else await this.flush(ns, now, ipCap);
+    }
+  }
+
+  /** The oldest generation whose units haven't reached the fuse object yet (Infinity: none). */
+  private oldestUnsent(): number {
+    let m = this.pending > 0 || this.pendingIp.size > 0 ? this.openFrom : Infinity;
+    for (const from of this.inflight.values()) m = Math.min(m, from);
+    return m;
+  }
+
+  /** Send this isolate's batch: today's count, or null (the fuse couldn't be reached: the batch is kept). */
+  private flush(ns: FuseStubNs, now: number, ipCap: number): Promise<number | null> {
+    const day = utcDay(now);
     const add = Math.ceil(this.pending) + 1; // +1: the flush is itself a Durable Object request
     const ip: Record<string, number> = {};
     for (const [b, u] of this.pendingIp) ip[b] = Math.ceil(u * 1000) / 1000;
+    const from = this.openFrom;
+    this.gen++;
+    this.openFrom = this.gen;
     this.pending = 0;
     this.pendingIp.clear();
     this.lastFlush = now;
-    try {
-      const r = await withTimeout(
-        ns
-          .get(ns.idFromName(this.name))
-          .fetch(new Request(`https://fuse/add?n=${add}&cap=${ipCap}`, { method: "POST", body: JSON.stringify({ ip }) }))
-          .then((x) => x.json() as Promise<FuseReply>),
-        this.timeoutMs,
-      );
-      if (typeof r.n === "number") {
+    // never rejects: a fuse that can't be reached fails open
+    const send = async (): Promise<number | null> => {
+      try {
+        const r = await withTimeout(
+          ns
+            .get(ns.idFromName(this.name))
+            .fetch(new Request(`https://fuse/add?n=${add}&cap=${ipCap}`, { method: "POST", body: JSON.stringify({ ip }) }))
+            .then((x) => x.json() as Promise<FuseReply>),
+          this.timeoutMs,
+        );
+        if (typeof r.n !== "number") return null;
         this.lastN = r.n;
         this.lastNDay = day;
         if (this.ipKnown.size > IP_KNOWN_MAX) this.ipKnown.clear();
         for (const [b, u] of Object.entries(r.ip ?? {})) if (typeof u === "number") this.ipKnown.set(b, u);
         this.ipOverSet = new Set(Array.isArray(r.over) ? r.over.filter((b) => typeof b === "string") : []);
-        return r.n >= limit;
+        return r.n;
+      } catch {
+        // fail open, keep the batch for the next flush (counted twice at worst: the safe side)
+        this.pending += add - 1;
+        for (const [b, u] of Object.entries(ip)) this.pendingIp.set(b, (this.pendingIp.get(b) ?? 0) + u);
+        this.openFrom = Math.min(this.openFrom, from);
+        return null;
       }
-    } catch {
-      // fail open, keep the batch for the next flush (counted twice at worst: the safe side)
-      this.pending += add - 1;
-      for (const [b, u] of Object.entries(ip)) this.pendingIp.set(b, (this.pendingIp.get(b) ?? 0) + u);
-    }
-    return false;
+    };
+    const p: Promise<number | null> = send().finally(() => this.inflight.delete(p));
+    this.inflight.set(p, from);
+    return p;
   }
 
   /** Billable units; `bucket` = the IP bucket that caused them (router.ipBucket), if one did. */
