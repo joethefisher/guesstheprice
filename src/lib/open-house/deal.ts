@@ -7,7 +7,9 @@
  * that runs across midnight can't hold the next daily house), every listing this open house has
  * used, and the worker's `excludeListingIds`; at most 2 per state. Each house is claimed in the
  * store (`oh:active`) BEFORE the deal row exists or any answer leaves, so /api/score and
- * /api/saved refuse it for the whole game.
+ * /api/saved refuse it for the whole game: the claim lasts as long as the open house can
+ * (its remaining lifetime, ≤ 24 h, so even an untimed round can't outlive it; spec §8 said
+ * 6 h) and is released early by results / an expiry status. Staging deals claim for 2 h.
  *
  * Idempotent on (code, seq): a repeat returns the same game (same houses, the answer SNAPSHOT,
  * same id) and refreshes its claims. Two concurrent first calls race on the unique index; the
@@ -15,10 +17,10 @@
  */
 import { randomBytes } from "node:crypto";
 import { z } from "zod";
-import { ROUNDS_MAX, ROUNDS_MIN, Settings } from "@/lib/open-house/protocol";
+import { MAX_AGE_MS, ROUNDS_MAX, ROUNDS_MIN, Settings } from "@/lib/open-house/protocol";
 import { normalizeCode } from "@/lib/open-house/codes";
 import type { OpenHouseRepo } from "@/lib/open-house/repo";
-import { ACTIVE_TTL_S, type OpenHouseStore } from "@/lib/open-house/store";
+import type { OpenHouseStore } from "@/lib/open-house/store";
 import type { ListingPublic } from "@/lib/game";
 
 export const MAX_PER_STATE = 2;
@@ -75,17 +77,28 @@ export function capPerState<T extends { state: string }>(pool: T[], max = MAX_PE
   });
 }
 
+export const STAGING_CLAIM_TTL_S = 2 * 60 * 60;
+const CLAIM_MARGIN_S = 5 * 60;
+
+/** Seconds an `oh:active` claim lives for a deal in an open house expiring at `expiresAt`. */
+export function claimTtlS(expiresAt: Date, nowMs: number, env: "production" | "staging"): number {
+  if (env === "staging") return STAGING_CLAIM_TTL_S;
+  const left = Math.ceil((expiresAt.getTime() - nowMs) / 1000) + CLAIM_MARGIN_S;
+  return Math.max(CLAIM_MARGIN_S, Math.min(MAX_AGE_MS / 1000 + CLAIM_MARGIN_S, left));
+}
+
 export const newDealId = () => `ohg_${randomBytes(12).toString("base64url")}`;
 
 async function resend(
   repo: OpenHouseRepo,
   store: OpenHouseStore,
   deal: { id: string; listingIds: string[]; answers: number[] },
+  ttlS: number,
 ): Promise<ServiceResult<DealResponseBody>> {
   const houses = await repo.dealHouses(deal.listingIds, { playableOnly: false });
   if (houses.length !== deal.listingIds.length) return fail(409, "deal_unavailable");
   // Refresh this game's guards (a no-op on a key another game has taken since).
-  await store.claimListings(deal.listingIds, deal.id, deal.listingIds.length, ACTIVE_TTL_S);
+  await store.claimListings(deal.listingIds, deal.id, deal.listingIds.length, ttlS);
   return {
     status: 200,
     body: {
@@ -112,10 +125,11 @@ export async function dealOpenHouse(
   if (!oh) return fail(404, "not_found");
   if (oh.status === "expired" || oh.expiresAt.getTime() <= nowMs) return fail(410, "expired");
 
+  const ttlS = claimTtlS(oh.expiresAt, nowMs, deps.env);
   const existing = await repo.findDeal(oh.id, req.seq);
   if (existing) {
     if (existing.completedAt) return fail(409, "already_completed");
-    return resend(repo, store, existing);
+    return resend(repo, store, existing, ttlS);
   }
 
   const exclude = new Set(req.excludeListingIds);
@@ -124,7 +138,7 @@ export async function dealOpenHouse(
 
   const pool = capPerState(await repo.pickPool([...exclude], POOL_SIZE));
   const id = newDealId();
-  const claimed = await store.claimListings(pool.map((p) => p.id), id, req.rounds, ACTIVE_TTL_S);
+  const claimed = await store.claimListings(pool.map((p) => p.id), id, req.rounds, ttlS);
   const release = () => store.releaseListings(claimed, id).catch(() => 0);
 
   let houses;
@@ -154,7 +168,7 @@ export async function dealOpenHouse(
     await release();
     if ((e as { code?: string })?.code === "P2002") {
       const winner = await repo.findDeal(oh.id, req.seq);
-      if (winner && !winner.completedAt) return resend(repo, store, winner);
+      if (winner && !winner.completedAt) return resend(repo, store, winner, ttlS);
       return fail(409, "already_completed");
     }
     throw e;

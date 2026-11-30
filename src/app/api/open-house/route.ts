@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { auth } from "@/lib/auth";
-import { NO_STORE, notFound, openHousePublicOn } from "@/lib/open-house/config";
+import { dealEnv, NO_STORE, notFound, openHousePublicOn } from "@/lib/open-house/config";
 import { generateCode } from "@/lib/open-house/codes";
 import { DEFAULT_SETTINGS, MAX_AGE_MS, Settings } from "@/lib/open-house/protocol";
 import { openHouseDeps } from "@/lib/open-house/deps";
@@ -52,7 +52,8 @@ export async function POST(req: NextRequest) {
         code: generateCode(),
         hostKey: caller.pk,
         createdByUserId: caller.userId,
-        settings: settings.data,
+        // env: rows made by a non-production deployment are swept after 24 h (spec §9.8)
+        settings: { ...settings.data, env: dealEnv() },
         expiresAt: new Date(nowMs + MAX_AGE_MS),
       });
     } catch (e) {

@@ -9,6 +9,7 @@
 import { Prisma, type PrismaClient } from "@prisma/client";
 import { fetchDealHouses, pickOpenHousePool, PLAYABLE_SQL, type DealHouse } from "@/lib/listing-fetch";
 import { hashDateString, getDailyNumber } from "@/lib/daily/service";
+import { getCachedDaily as defaultCachedDaily, type DailyPayload } from "@/lib/daily/legacy-daily";
 import { DAILY_PREVIEW_OFFSET } from "@/lib/flags";
 
 export type OpenHouseStatus = "lobby" | "playing" | "finished" | "expired";
@@ -91,6 +92,11 @@ export interface OpenHouseRepo {
   existingUserIds(ids: string[]): Promise<Set<string>>;
   /** One transaction; false when the deal already had results (idempotent). */
   persistResults(w: ResultsWrite): Promise<boolean>;
+  /** Deals made by a non-production deployment (settings.env "staging") started before `before`. */
+  staleStagingDeals(before: Date, limit: number): Promise<{ id: string; listingIds: string[]; completedAt: Date | null }[]>;
+  deleteDeals(ids: string[]): Promise<number>;
+  /** Open houses created by a non-production deployment before `before` (cascades to their deals). */
+  deleteStaleStagingOpenHouses(before: Date, limit: number): Promise<number>;
 }
 
 const DEAL_SELECT = {
@@ -118,7 +124,13 @@ const toDeal = (d: DealSelected): DealRow => ({
   completedAt: d.completedAt,
 });
 
-export function prismaRepo(db: PrismaClient): OpenHouseRepo {
+export interface PrismaRepoOpts {
+  /** GET /api/daily's cached pick (injectable for tests that run outside Next). */
+  cachedDaily?: (dateET: string) => Promise<DailyPayload | { error: string }>;
+}
+
+export function prismaRepo(db: PrismaClient, opts: PrismaRepoOpts = {}): OpenHouseRepo {
+  const cachedDaily = opts.cachedDaily ?? defaultCachedDaily;
   return {
     createOpenHouse: (d) => db.openHouse.create({ data: d, select: { id: true, code: true } }),
 
@@ -152,9 +164,18 @@ export function prismaRepo(db: PrismaClient): OpenHouseRepo {
 
     async dailyListingIds(datesET) {
       const out = new Set<string>();
-      // Legacy single-house daily (GET /api/daily): offset hash(date) % count over the playable
-      // set ordered by id. Mirrors fetchDailyListing, but throws instead of returning null:
-      // a daily house we failed to exclude could land in a live game and 409 the daily.
+      // Legacy single-house daily (GET /api/daily). What players are served is the CACHED pick
+      // (24 h), which a recomputation misses once the eligible count moves (weekly ingest, a
+      // listing going inactive). So: the cached pick for every date but the last (tomorrow is
+      // never seeded from here: /api/daily computes it at tomorrow's first request), plus a
+      // fresh pick for every date. A failed read throws: a daily house we failed to exclude
+      // could land in a live game and 409 the daily.
+      for (const date of datesET.slice(0, -1)) {
+        const r = await cachedDaily(date);
+        if ("error" in r) {
+          if (r.error === "db error") throw new Error("daily lookup failed");
+        } else out.add(r.listing.id);
+      }
       const count = await db.listing.count({ where: { isActive: true, qualityScore: { gte: 50 }, listPrice: { not: null } } });
       if (count > 0) {
         for (const date of datesET) {
@@ -199,42 +220,69 @@ export function prismaRepo(db: PrismaClient): OpenHouseRepo {
     },
 
     persistResults: (w) =>
-      db.$transaction(async (tx) => {
-        // The gate: the first results call flips completedAt, a retry (or a concurrent call,
-        // which waits on this row lock) finds it set and writes nothing.
-        const gate = await tx.openHouseGame.updateMany({
-          where: { id: w.dealId, completedAt: null },
-          data: { completedAt: w.completedAt, standings: w.standings },
-        });
-        if (gate.count === 0) return false;
-        for (const g of w.games) {
-          const game = await tx.game.upsert({
-            where: { openHouseGameId_playerKey: { openHouseGameId: w.dealId, playerKey: g.playerKey } },
-            create: {
-              sessionId: `oh:${w.dealId}`,
-              userId: g.userId,
-              gameType: "openhouse",
-              totalRounds: g.totalRounds,
-              startedAt: w.startedAt,
-              completedAt: w.completedAt,
-              totalScore: g.totalScore,
-              ...g.aggregates,
-              durationMs: g.durationMs,
-              playerKey: g.playerKey,
-              openHouseGameId: w.dealId,
-            },
-            update: {},
-            select: { id: true },
+      db.$transaction(
+        async (tx) => {
+          // The gate: the first results call flips completedAt, a retry (or a concurrent call,
+          // which waits on this row lock) finds it set and writes nothing.
+          const gate = await tx.openHouseGame.updateMany({
+            where: { id: w.dealId, completedAt: null },
+            data: { completedAt: w.completedAt, standings: w.standings },
           });
-          if (g.rounds.length > 0) {
-            await tx.round.createMany({ data: g.rounds.map((r) => ({ ...r, gameId: game.id })), skipDuplicates: true });
+          if (gate.count === 0) return false;
+          for (const g of w.games) {
+            const game = await tx.game.upsert({
+              where: { openHouseGameId_playerKey: { openHouseGameId: w.dealId, playerKey: g.playerKey } },
+              create: {
+                sessionId: `oh:${w.dealId}`,
+                userId: g.userId,
+                gameType: "openhouse",
+                totalRounds: g.totalRounds,
+                startedAt: w.startedAt,
+                completedAt: w.completedAt,
+                totalScore: g.totalScore,
+                ...g.aggregates,
+                durationMs: g.durationMs,
+                playerKey: g.playerKey,
+                openHouseGameId: w.dealId,
+              },
+              update: {},
+              select: { id: true },
+            });
+            if (g.rounds.length > 0) {
+              await tx.round.createMany({ data: g.rounds.map((r) => ({ ...r, gameId: game.id })), skipDuplicates: true });
+            }
           }
-        }
-        await tx.openHouse.updateMany({
-          where: { id: w.openHouseId, status: { not: "expired" } },
-          data: { status: "finished", lastActiveAt: w.completedAt },
-        });
-        return true;
+          await tx.openHouse.updateMany({
+            where: { id: w.openHouseId, status: { not: "expired" } },
+            data: { status: "finished", lastActiveAt: w.completedAt },
+          });
+          return true;
+        },
+        // ~2 statements per player; Prisma's 5 s default is too tight for a big roster.
+        { timeout: 30_000, maxWait: 10_000 },
+      ),
+
+    staleStagingDeals: (before, limit) =>
+      db.openHouseGame.findMany({
+        where: { settings: { path: ["env"], equals: "staging" }, startedAt: { lt: before } },
+        select: { id: true, listingIds: true, completedAt: true },
+        orderBy: { startedAt: "asc" },
+        take: limit,
       }),
+
+    async deleteDeals(ids) {
+      if (ids.length === 0) return 0;
+      return (await db.openHouseGame.deleteMany({ where: { id: { in: ids } } })).count;
+    },
+
+    async deleteStaleStagingOpenHouses(before, limit) {
+      const rows = await db.openHouse.findMany({
+        where: { settings: { path: ["env"], equals: "staging" }, createdAt: { lt: before } },
+        select: { id: true },
+        take: limit,
+      });
+      if (rows.length === 0) return 0;
+      return (await db.openHouse.deleteMany({ where: { id: { in: rows.map((r) => r.id) } } })).count;
+    },
   };
 }

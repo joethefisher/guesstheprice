@@ -1,7 +1,8 @@
 /**
  * Open House state in Upstash Redis (spec §8, §9.2, §9.6):
  *
- *  - `oh:active:{listingId}` = openHouseGameId, TTL 6 h. Set by the deal before any answer
+ *  - `oh:active:{listingId}` = openHouseGameId, TTL = the open house's remaining lifetime
+ *    (deal.ts claimTtlS; ≤ 24 h, 2 h for staging). Set by the deal before any answer
  *    leaves the server, cleared early by results (or an expiry status). While it exists,
  *    /api/score refuses the listing and /api/saved stores it without a price, so a player can't
  *    look up a live round's answer. One live game per listing: a claim only succeeds on a free
@@ -15,6 +16,7 @@
  */
 import { Redis } from "@upstash/redis";
 
+/** Fallback claim TTL when a caller passes none (the deal always passes claimTtlS). */
 export const ACTIVE_TTL_S = 6 * 60 * 60;
 export const SIG_TTL_S = 3 * 60;
 

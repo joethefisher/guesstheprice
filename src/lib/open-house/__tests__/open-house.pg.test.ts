@@ -12,6 +12,7 @@ import { prismaRepo, type OpenHouseRepo } from "../repo";
 import { memoryStore } from "../store";
 import { dealOpenHouse, dailyDatesAround } from "../deal";
 import { persistOpenHouseResults } from "../results";
+import { sweepStaging } from "../sweep";
 import { DEFAULT_SETTINGS } from "../protocol";
 import { getDailyNumber, hashDateString } from "@/lib/daily/service";
 
@@ -21,9 +22,13 @@ vi.mock("@/lib/db", () => ({
     return h.db;
   },
 }));
+// Outside Next there is no incremental cache: the real getCachedDaily runs uncached.
+vi.mock("next/cache", () => ({ unstable_cache: (fn: unknown) => fn }));
 
 const URL = process.env.OH_PG_TEST_URL ?? "";
 const LOCAL = /^postgres(ql)?:\/\/[^@/]*@(localhost|127\.0\.0\.1):\d+\/[A-Za-z0-9_]+$/.test(URL);
+// CI sets REQUIRE_PG=1 so a mistyped URL fails the job instead of silently skipping it.
+if (process.env.REQUIRE_PG === "1" && !LOCAL) throw new Error("REQUIRE_PG=1 but OH_PG_TEST_URL is not a localhost Postgres URL");
 const STATES = ["TX", "CA", "NY", "FL", "WA", "CO", "IL", "GA", "OR", "AZ"];
 
 describe.skipIf(!LOCAL)("Open House on real Postgres", () => {
@@ -152,6 +157,46 @@ describe.skipIf(!LOCAL)("Open House on real Postgres", () => {
     expect(await db.openHouseGame.count()).toBe(0);
     expect(await db.game.count({ where: { gameType: "openhouse" } })).toBe(2);
     expect(await db.game.count({ where: { openHouseGameId: { not: null } } })).toBe(0);
+  });
+
+  it("excludes the daily house players are actually served (the cached pick), even after the count moved", async () => {
+    // 5 playable houses, one per state: a 5-round deal takes every house it isn't told to skip.
+    await db.listing.updateMany({ where: { id: { notIn: ["pg_000", "pg_001", "pg_002", "pg_003", "pg_004"] } }, data: { isActive: false } });
+    const fresh = await prismaRepo(db).dailyListingIds(dailyDatesAround(now)); // recomputed picks only
+    const cachedPick = ["pg_000", "pg_001", "pg_002", "pg_003", "pg_004"].find((id) => !fresh.includes(id))!;
+    expect(cachedPick).toBeTruthy();
+    // /api/daily froze `cachedPick` this morning; the eligible count has moved since.
+    const drifted = prismaRepo(db, {
+      cachedDaily: async (date) =>
+        date === dailyDatesAround(now)[1]
+          ? { dailyNumber: getDailyNumber(date), dateET: date, listing: { id: cachedPick } as never }
+          : { error: "no listings available" },
+    });
+    await openHouse();
+    const r = await dealOpenHouse({ repo: drifted, store, nowMs: now, env: "production" }, { code: "K7Q4XM", seq: 1, rounds: 5, excludeListingIds: [], settings: DEFAULT_SETTINGS });
+    expect(r.status).toBe(200);
+    const ids = (r.body as { listings: { id: string }[] }).listings.map((l) => l.id).sort();
+    expect(ids).not.toContain(cachedPick);
+    expect(ids).toEqual(["pg_000", "pg_001", "pg_002", "pg_003", "pg_004"].filter((id) => id !== cachedPick && !fresh.includes(id)));
+    // a failing daily read fails the deal (never deal blind)
+    const broken = prismaRepo(db, { cachedDaily: async () => ({ error: "db error" }) });
+    await expect(dealOpenHouse({ repo: broken, store, nowMs: now, env: "production" }, { code: "K7Q4XM", seq: 2, rounds: 1, excludeListingIds: [], settings: DEFAULT_SETTINGS })).rejects.toThrow(/daily lookup failed/);
+  });
+
+  it("sweep: staging rows older than 24 h go (JSON path filters on real Postgres), production and fresh rows stay", async () => {
+    const day = 24 * 3600_000;
+    const mk = async (code: string, env: string, ageMs: number) => {
+      const oh = await db.openHouse.create({ data: { code, hostKey: "u:u1", settings: { ...DEFAULT_SETTINGS, env }, expiresAt: new Date(now), createdAt: new Date(now - ageMs) } });
+      await db.openHouseGame.create({ data: { id: `ohg_${code}`, openHouseId: oh.id, seq: 1, settings: { env }, listingIds: ["pg_010"], answers: [1], startedAt: new Date(now - ageMs) } });
+    };
+    await mk("OLDSTG", "staging", 2 * day);
+    await mk("NEWSTG", "staging", 3600_000);
+    await mk("OLDPRD", "production", 2 * day);
+    await store.claimListings(["pg_010"], "ohg_OLDSTG", 1);
+    expect(await sweepStaging({ repo, store, nowMs: now })).toEqual({ dealsDeleted: 1, openHousesDeleted: 1, released: 1, more: false });
+    expect((await db.openHouse.findMany({ select: { code: true }, orderBy: { code: "asc" } })).map((o) => o.code)).toEqual(["NEWSTG", "OLDPRD"]);
+    expect(await db.openHouseGame.count()).toBe(2);
+    expect(store.keys().size).toBe(0);
   });
 
   it("the deal leaves D1-era daily rows alone", async () => {

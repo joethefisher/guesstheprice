@@ -154,6 +154,26 @@ describe("deal", () => {
     expect(activeKeys().size).toBe(5);
   });
 
+  it("a claim lasts as long as the open house can (an untimed round can't outlive it); staging claims 2 h", async () => {
+    const d = await (await deal()).json();
+    const id = d.listings[0].id;
+    const expiresAt = f.openHouses.get(CODE)!.expiresAt.getTime();
+    clock = expiresAt - 60_000; // 23 h 59 min in: still guarded (a fixed 6 h TTL would have lapsed)
+    expect((await store.activeListings([id])).has(id)).toBe(true);
+    clock = expiresAt + 6 * 60_000; // past the open house's life + margin
+    expect((await store.activeListings([id])).has(id)).toBe(false);
+
+    clock = Date.now();
+    stubOpenHouseEnv({ VERCEL_ENV: "preview" });
+    f.seedOpenHouse("STGNG2");
+    const s2 = await (await deal(dealBody({ code: "STGNG2" }))).json();
+    const sid = s2.listings[0].id;
+    clock += 2 * 3600_000 - 1_000;
+    expect((await store.activeListings([sid])).has(sid)).toBe(true);
+    clock += 2_000;
+    expect((await store.activeListings([sid])).has(sid)).toBe(false);
+  });
+
   it("at most 2 houses per state", async () => {
     // 3 states only, so the 2-per-state cap is what limits the deal to 6
     f = fakeRepo({ listings: Array.from({ length: 30 }, (_, i) => listing(i, { state: ["TX", "CA", "NY"][i % 3] })) });

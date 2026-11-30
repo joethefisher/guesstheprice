@@ -30,6 +30,17 @@ ignores the new tables and column.
 Merging changes nothing visible: with `FEATURE_OPEN_HOUSE` unset every new route 404s and
 `/api/score` + `/api/saved` make no extra call.
 
+**Merge just after midnight ET.** P1 moves `/api/daily`'s cached getter into
+`src/lib/daily/legacy-daily.ts` (verbatim, same key parts). `unstable_cache` keys include the
+compiled function text, so this deploy can miss the cache once; a mid-day recompute moves today's
+daily house if the eligible count changed since the morning (the existing rule in that file).
+
+**New cron** (`vercel.json`): `GET /api/cron/open-house-sweep` daily at 09:00 UTC, authorized by
+the existing `CRON_SECRET`. It 404s while the flag is off. When on, it deletes Open House rows
+made by preview deployments (`settings.env = "staging"`) once they are 24 h old and releases their
+`oh:active` claims (spec §9.8: previews share this DB; the staging worker never posts results or
+status). Two crons, both once a day: within every Vercel plan's cron limits.
+
 ## 1. Read-only pre-checks
 
 From a checkout of this branch, prod env loaded into the shell (not copied into the worktree):
@@ -126,7 +137,10 @@ One transaction (`migrate deploy` never runs it). It locks `"Game"`, `"OpenHouse
 - a `"Game"` with `"openHouseGameId"` set or `"gameType" = 'openhouse'` (an open house deleted
   later leaves its players' Games detached, not deleted: they still count)
 
-On abort psql exits non-zero and prints the three counts; nothing is dropped. On success it drops
+On abort psql exits non-zero and prints the three counts; nothing is dropped. If the only rows
+are staging leftovers, the sweep removes them after 24 h; or delete them by hand (cascades to
+their deals; staging deals never write `Game` rows):
+`DELETE FROM "OpenHouse" WHERE settings->>'env' = 'staging';` On success it drops
 the FK, the unique index, the column and both tables, and deletes the `_prisma_migrations` row:
 the schema then equals `origin/main` exactly and `migrate deploy` can re-apply. A second run (or a
 run on an unmigrated DB) also aborts with nothing changed. Once players have Open House results,
@@ -160,4 +174,17 @@ preflight clause with tables, column and migration row intact; a clean rollback 
 | `OPEN_HOUSE_INTERNAL_SECRET` | HMAC key the worker signs deal/results/status with. ≥ 32 chars (`openssl rand -hex 32`); unset/shorter = internal routes 404. Same value as the worker's secret. |
 | `OPEN_HOUSE_TOKEN_SECRET` | HS256 key for join tickets. ≥ 32 chars; same value as the worker's. Unset = ticket route 503. |
 | `OPEN_HOUSE_WS_URL` | The worker's `wss://` origin (`wss://live.guesstheprice.ai`). |
-| `UPSTASH_REDIS_REST_URL/TOKEN` | Already set for rate limits. Open House also keeps its live-listing guards (`oh:active:*`, 6 h) and the internal replay guard (`oh:sig:*`, 3 min) there; without them the internal routes 503. |
+| `UPSTASH_REDIS_REST_URL/TOKEN` | Already set for rate limits. Open House also keeps its live-listing guards (`oh:active:*`: the open house's remaining lifetime, ≤ 24 h; 2 h for staging deals) and the internal replay guard (`oh:sig:*`, 3 min) there; without them the internal routes 503. |
+| `CRON_SECRET` | Already set for the notify cron; the sweep cron uses it too. |
+
+## Before turning the flag on
+
+- **D2 follow-up:** the seven-house `DailySet` freeze (D2, `src/lib/daily/set.ts`) must skip
+  houses with a live `oh:active` key. The deal excludes every DailySet that exists for
+  yesterday/today/tomorrow ET, but tomorrow's set is frozen at its first request; if it picks a
+  house that is in a live game, that game's reveal shows a daily answer.
+- Residual (legacy single-house daily): a game that runs across midnight ET holds houses picked
+  before tomorrow's daily exists. The deal excludes tomorrow's pick as computed at deal time; if
+  the eligible count changes before midnight, the real pick can differ, and while that game is
+  live `/api/score` refuses it (`409`), so the daily shows "unavailable". Odds ≈ houses in live
+  games / playable houses. Gone once the legacy daily is retired by D2.

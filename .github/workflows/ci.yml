@@ -4,8 +4,11 @@ name: CI
 # typecheck, lint, unit tests. The job is named `ci` so the required
 # status check in branch protection is simply "ci".
 #
-# No secrets needed: Prisma only needs *a* DATABASE_URL to generate the
-# client; nothing here connects to a database.
+# No secrets needed. The database is a throwaway Postgres 16 service
+# container on the runner (ci:ci@localhost:5432/ci): every migration is
+# applied to it, checked for drift against schema.prisma, and the real-SQL
+# tests (*.pg.test.ts, which refuse any non-localhost URL) run against it.
+# Nothing here can reach the production database.
 #
 # Deliberately NOT running `next build` here: it prerenders pages against
 # the production database, and Vercel's preview deployment already builds
@@ -31,9 +34,22 @@ jobs:
     # GitHub-hosted only. Never self-hosted (runner cap on the Mac mini).
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: ci
+          POSTGRES_PASSWORD: ci
+          POSTGRES_DB: ci
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U ci -d ci"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
     env:
-      # Dummy values: postinstall runs `prisma generate`, which only needs
-      # the env vars to exist. Never point these at a real database.
+      # The service container above. Never point these at a real database.
       DATABASE_URL: postgresql://ci:ci@localhost:5432/ci
       DIRECT_URL: postgresql://ci:ci@localhost:5432/ci
       NEXT_TELEMETRY_DISABLED: "1"
@@ -54,6 +70,17 @@ jobs:
 
       - name: Lint
         run: npm run lint
+
+      - name: Migrations (CI Postgres) + drift check
+        run: |
+          npx prisma migrate deploy
+          npx prisma migrate diff --from-url "$DATABASE_URL" --to-schema-datamodel prisma/schema.prisma --exit-code
+
+      - name: Real-Postgres tests
+        env:
+          OH_PG_TEST_URL: postgresql://ci:ci@localhost:5432/ci
+          REQUIRE_PG: "1"
+        run: npx vitest run --reporter=verbose src/lib/open-house/__tests__/open-house.pg.test.ts
 
       - name: Unit tests
         run: npm run test:run

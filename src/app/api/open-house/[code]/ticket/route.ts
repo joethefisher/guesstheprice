@@ -54,10 +54,15 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ cod
   if (!caller) return NextResponse.json({ error: "not_configured" }, { status: 503 });
 
   let nameInput = body.data.name;
-  if (nameInput === undefined && caller.userId) nameInput = (await repo.username(caller.userId)) ?? undefined;
+  const fromUsername = nameInput === undefined && caller.userId !== null;
+  if (fromUsername) nameInput = (await repo.username(caller.userId!)) ?? undefined;
   if (nameInput === undefined) return NextResponse.json({ error: "name_required" }, { status: 400 });
   const name = validateDisplayName(nameInput);
-  if (!name.ok) return NextResponse.json({ error: "invalid_name", reason: name.reason }, { status: 400 });
+  if (!name.ok) {
+    // A username the name rules refuse (blocklist, reserved): ask for a name instead.
+    if (fromUsername) return NextResponse.json({ error: "name_required" }, { status: 400 });
+    return NextResponse.json({ error: "invalid_name", reason: name.reason }, { status: 400 });
+  }
 
   const { token, claims } = mintTicket(
     { code, pk: caller.pk, name: name.name, signedIn: caller.signedIn, host: caller.pk === oh.hostKey },

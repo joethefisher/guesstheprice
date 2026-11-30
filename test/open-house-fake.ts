@@ -50,7 +50,7 @@ export interface FakeGame {
 export function fakeRepo(opts: { listings?: FakeListing[]; users?: Record<string, string>; daily?: string[] } = {}) {
   const listings = new Map((opts.listings ?? Array.from({ length: 40 }, (_, i) => listing(i))).map((l) => [l.id, l]));
   const users = new Map(Object.entries(opts.users ?? {}));
-  const openHouses = new Map<string, OpenHouseRow & { settings: unknown; lastActiveAt: Date }>();
+  const openHouses = new Map<string, OpenHouseRow & { settings: unknown; lastActiveAt: Date; createdAt: Date }>();
   const deals = new Map<string, DealRow & { standings: unknown }>();
   const games: FakeGame[] = [];
   const rounds: (ResultsGameWrite["rounds"][number] & { gameId: string })[] = [];
@@ -87,7 +87,7 @@ export function fakeRepo(opts: { listings?: FakeListing[]; users?: Record<string
         throw p2002();
       }
       if (openHouses.has(d.code)) throw p2002();
-      const row = { id: `oh_${++n}`, code: d.code, hostKey: d.hostKey, createdByUserId: d.createdByUserId, status: "lobby", expiresAt: d.expiresAt, settings: d.settings, lastActiveAt: new Date() };
+      const row = { id: `oh_${++n}`, code: d.code, hostKey: d.hostKey, createdByUserId: d.createdByUserId, status: "lobby", expiresAt: d.expiresAt, settings: d.settings, lastActiveAt: new Date(), createdAt: new Date() };
       openHouses.set(d.code, row);
       return { id: row.id, code: row.code };
     },
@@ -160,6 +160,25 @@ export function fakeRepo(opts: { listings?: FakeListing[]; users?: Record<string
       if (oh && oh.status !== "expired") oh.status = "finished";
       return true;
     },
+    async staleStagingDeals(before, limit) {
+      return [...deals.values()]
+        .filter((d) => (d.settings as { env?: string })?.env === "staging" && d.startedAt < before)
+        .slice(0, limit)
+        .map((d) => ({ id: d.id, listingIds: d.listingIds, completedAt: d.completedAt }));
+    },
+    async deleteDeals(ids) {
+      let k = 0;
+      for (const id of ids) if (deals.delete(id)) k++;
+      return k;
+    },
+    async deleteStaleStagingOpenHouses(before, limit) {
+      const victims = [...openHouses.values()].filter((o) => (o.settings as { env?: string })?.env === "staging" && o.createdAt < before).slice(0, limit);
+      for (const o of victims) {
+        openHouses.delete(o.code);
+        for (const [id, d] of deals) if (d.openHouseId === o.id) deals.delete(id); // cascade
+      }
+      return victims.length;
+    },
   };
 
   return {
@@ -175,8 +194,8 @@ export function fakeRepo(opts: { listings?: FakeListing[]; users?: Record<string
       failCodes = k;
     },
     /** Seed an open house directly (tests of the internal routes). */
-    seedOpenHouse(code: string, over: Partial<OpenHouseRow> = {}) {
-      const row = { id: `oh_${++n}`, code, hostKey: "a:" + "0".repeat(32), createdByUserId: null, status: "lobby", expiresAt: new Date(Date.now() + 86_400_000), settings: {}, lastActiveAt: new Date(), ...over };
+    seedOpenHouse(code: string, over: Partial<OpenHouseRow & { settings: unknown; createdAt: Date }> = {}) {
+      const row = { id: `oh_${++n}`, code, hostKey: "a:" + "0".repeat(32), createdByUserId: null, status: "lobby", expiresAt: new Date(Date.now() + 86_400_000), settings: {} as unknown, lastActiveAt: new Date(), createdAt: new Date(), ...over };
       openHouses.set(code, row);
       return row;
     },

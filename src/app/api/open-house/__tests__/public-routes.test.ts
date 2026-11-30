@@ -82,7 +82,7 @@ describe("POST /api/open-house (create)", () => {
     const row = f.openHouses.get(body.code)!;
     expect(row.hostKey).toBe(`a:${pid}`);
     expect(row.createdByUserId).toBeNull();
-    expect(row.settings).toEqual(DEFAULT_SETTINGS);
+    expect(row.settings).toEqual({ ...DEFAULT_SETTINGS, env: "production" });
     expect(row.expiresAt.getTime()).toBe(clock + 24 * 3600_000);
     expect(res.headers.get("cache-control")).toBe("no-store");
   });
@@ -99,12 +99,17 @@ describe("POST /api/open-house (create)", () => {
 
   it("merges settings over the defaults; refuses invalid settings and teams (until P5)", async () => {
     const ok = await create({ settings: { rounds: 10, timerSec: null } });
-    expect(f.openHouses.get((await ok.json()).code)!.settings).toEqual({ ...DEFAULT_SETTINGS, rounds: 10, timerSec: null });
+    expect(f.openHouses.get((await ok.json()).code)!.settings).toEqual({ ...DEFAULT_SETTINGS, rounds: 10, timerSec: null, env: "production" });
     for (const settings of [{ rounds: 0 }, { rounds: 21 }, { timerSec: 12 }, { timerSec: 305 }, { emotes: "yes" }, { bogus: 1 }]) {
       expect((await create({ settings })).status).toBe(400);
     }
     expect(await (await create({ settings: { mode: "teams" } })).json()).toEqual({ error: "teams_unavailable" });
     expect((await create({ other: 1 })).status).toBe(400);
+  });
+
+  it("a non-production deployment stamps env: staging (swept after 24 h)", async () => {
+    stubOpenHouseEnv({ VERCEL_ENV: "preview" });
+    expect(f.openHouses.get((await (await create()).json()).code)!.settings).toMatchObject({ env: "staging" });
   });
 
   it("retries a code collision, gives up after 5", async () => {
@@ -186,6 +191,14 @@ describe("POST /api/open-house/[code]/ticket", () => {
     const a = jwtClaims((await (await ticket(code)).json()).token);
     expect(a).toMatchObject({ pk: "u:usr_1", name: "alice_99", si: true });
     expect(jwtClaims((await (await ticket(code, { name: "Al" })).json()).token).name).toBe("Al");
+  });
+
+  it("signed in with a username the name rules refuse: asked for a name (name_required), not refused", async () => {
+    f.users.set("usr_2", "admin");
+    h.session = { user: { id: "usr_2" } };
+    expect(await (await ticket(code)).json()).toEqual({ error: "name_required" });
+    expect(jwtClaims((await (await ticket(code, { name: "Ada" })).json()).token)).toMatchObject({ pk: "u:usr_2", name: "Ada" });
+    expect(await (await ticket(code, { name: "admin" })).json()).toEqual({ error: "invalid_name", reason: "reserved" });
   });
 
   it("name rules: required when anonymous, 2–20 allowed chars, blocklist, reserved", async () => {
