@@ -165,6 +165,84 @@ describe("FuseClient.drain (before a reset's abort)", () => {
   });
 });
 
+/**
+ * The batch is the isolate's and outlives every instance (index.ts doFuse); a flush belongs to the
+ * instance that started it, and that instance's reset (ctx.abort()) cuts it: it never settles, and
+ * on workerd awaiting it from another instance throws. Every later drain in the isolate used to
+ * wait on such a flush and give up at once: PR #20 review 2, MAJOR.
+ */
+describe("FuseClient.abandon and dead flushes (an instance reset with a flush in flight)", () => {
+  /** workerd's answer to awaiting a promise whose request was reset */
+  const DEAD = "This promise was created by a request that has since ended, so it can never settle.";
+  /** a fuse stub for one instance: answers while `live`, never once its instance is reset */
+  function instance(m: ReturnType<typeof memCounter>) {
+    const s = { live: true, owner: {}, ns: null as unknown as FuseStubNs };
+    s.ns = { idFromName: () => "g", get: () => ({ fetch: (r) => (s.live ? m.ns.get("g").fetch(r) : new Promise<Response>(() => {})) }) };
+    return s;
+  }
+  const inflight = (f: FuseClient) => (f as unknown as { inflight: Map<Promise<unknown>, { from: number; add: number; ip: Record<string, number> }> }).inflight;
+
+  it("an instance reset with its flush in flight: abandon puts the batch back, the next instance's drain sends it once and doesn't wait", async () => {
+    const m = memCounter();
+    // timeout never fires (as on workerd, where the reset instance's timers die with it)
+    const f = new FuseClient(10, 5_000, 2 ** 31 - 1);
+    const a = instance(m);
+    const b = instance(m);
+    f.count(12, "0bbbb"); // due: A's next check flushes it
+    a.live = false; // A is reset while that flush is on its way: it never lands, never settles
+    void f.tripped(a.ns, 5_000, DAY1, 1, 1_000, false, a.owner);
+    expect(inflight(f).size).toBe(1);
+    f.abandon(a.owner); // right before A's ctx.abort()
+    expect(inflight(f).size).toBe(0);
+    f.reserve(33, "0bbbb"); // B's reset
+    const t = Date.now();
+    expect(await f.drain(b.ns, DAY1, 1_000, 2, b.owner)).toBe(true);
+    expect(Date.now() - t).toBeLessThan(200);
+    expect(m.calls()).toBe(1); // A's units and B's reserve, in one flush
+    expect(m.counter.ipUnits("0bbbb")).toBe(12 + 33);
+  });
+
+  it("abandon drops only that instance's flushes: another instance's still count, and are awaited", async () => {
+    const m = memCounter();
+    const f = new FuseClient(10, 5_000, 2 ** 31 - 1);
+    const a = instance(m);
+    const b = instance(m);
+    f.count(12, "0aaaa");
+    const pb = f.tripped(b.ns, 5_000, DAY1, 1, 1_000, false, b.owner); // B's flush, in flight
+    f.abandon(a.owner);
+    expect(inflight(f).size).toBe(1);
+    await pb;
+    expect(m.counter.ipUnits("0aaaa")).toBe(12);
+    expect(await f.drain(a.ns, DAY1, 1_000)).toBe(true); // nothing left: no request
+    expect(m.calls()).toBe(1);
+  });
+
+  it("a dead flush nobody abandoned (workerd: awaiting it throws): drain drops it, sends its batch again, true", async () => {
+    const m = memCounter();
+    const f = new FuseClient(10, 5_000);
+    // as an instance reset some other way (an uncaught error, a deploy) leaves it: generation 0,
+    // 12 units and 33 reserved, in flight forever; the open batch (generation 1) empty
+    const dead = Promise.reject(new Error(DEAD));
+    dead.catch(() => {});
+    inflight(f).set(dead, { from: 0, add: 13, ip: { "0bbbb": 45 } });
+    Object.assign(f as unknown as { gen: number; openFrom: number }, { gen: 1, openFrom: 1 });
+    expect(await f.drain(m.ns, DAY1, 1_000)).toBe(true);
+    expect(inflight(f).size).toBe(0);
+    expect(m.calls()).toBe(1);
+    expect(m.counter.ipUnits("0bbbb")).toBe(45);
+  });
+
+  it("a flush that never answers at all doesn't hang drain: each round waits a live flush's timeout at most", async () => {
+    const m = memCounter();
+    const f = new FuseClient(10, 5_000, 50);
+    inflight(f).set(new Promise(() => {}), { from: 0, add: 1, ip: {} });
+    Object.assign(f as unknown as { gen: number; openFrom: number }, { gen: 1, openFrom: 1 });
+    const t = Date.now();
+    expect(await f.drain(m.ns, DAY1, 1_000, 2)).toBe(false); // fail open, bounded
+    expect(Date.now() - t).toBeLessThan(1_000);
+  });
+});
+
 describe("kill switch", () => {
   it("var ACCEPT_NEW_GAMES=0, or KV key accept_new_games=0, stops new games; KV reads are cached", async () => {
     let reads = 0;

@@ -16,7 +16,7 @@ import { describe, expect, it } from "vitest";
 import { AbortedError, FakeCtx, FakeWs, T0, connectWs, fixtureDealer } from "../helpers";
 import { BAR_MS, LATE_MAX, NEW_HOUSE_RESERVE, OpenHouseShell, RESET_RESERVE_PER_SOCKET, type ShellDeps } from "../../src/shell";
 import { FixedWindowLimiter, ipBucket, ipDailyCap, ipKey, route, type RouterEnv } from "../../src/router";
-import { FuseClient, FuseCounter, NEW_GAME_SHARE, utcDay, type FuseStubNs } from "../../src/fuse";
+import { BILLED_MSGS_PER_REQUEST, FuseClient, FuseCounter, NEW_GAME_SHARE, utcDay, type FuseStubNs } from "../../src/fuse";
 import { KillSwitch } from "../../src/killswitch";
 import { refusalResponse, type Refusal } from "../../src/refusal";
 import { signTicket } from "../../src/ticket";
@@ -466,16 +466,23 @@ const SECRET = "reset-test-secret";
 const DAY = Date.UTC(2026, 10, 29, 0, 0, 0);
 const BUDGET = 5_000; // staging (wrangler.toml)
 const ORIGIN = "https://pricetag-9gjyeu5sn-foralice.vercel.app";
+/** a timer that never fires in a test (setTimeout's maximum) */
+const NEVER_MS = 2 ** 31 - 1;
+/** a promise that never settles: what a reset instance's I/O becomes on workerd */
+const never = <T,>(): Promise<T> => new Promise<T>(() => {});
+/** the fuse flushes a FuseClient has in flight */
+const inflightOf = (f: FuseClient) => (f as unknown as { inflight: Map<unknown, unknown> }).inflight.size;
 
 /**
  * Review 5 probe B's world, staging config: the router (rate limiters, ticket, fuse batch, per-IP
  * share) → OpenHouseServer as index.ts runs it (a refusal = refusalResponse, the router closes the
  * client's socket itself) on a FakeCtx that ctx.abort() resets → the fuse object (FuseCounter).
  *
- * ctx.abort() as workerd runs it (PR #20 review): nothing the aborted instance does afterwards
- * happens (its count/reserve/log calls are dropped), every fuse fetch of the Durable Object side
- * still in flight is cut and the units it carried are gone, and so is the isolate's batch (a fresh
- * FuseClient: the pessimistic case). `fuseMs` = how far the fuse object is from the Durable Object.
+ * ctx.abort() as workerd runs it (PR #20 reviews 1 and 2): nothing the aborted instance does
+ * afterwards happens (its count/reserve/log calls are dropped), and every fuse fetch it started
+ * that is still in flight is cut: it never settles, and its units never arrive. The isolate and
+ * its fuse batch (index.ts doFuse) outlive the instance: the next instance, of this house or any
+ * other, shares them. `fuseMs` = how far the fuse object is from the Durable Object.
  */
 function world(o: { fuseMs?: () => number; fuseDown?: () => boolean } = {}) {
   const clock = { now: DAY };
@@ -483,23 +490,32 @@ function world(o: { fuseMs?: () => number; fuseDown?: () => boolean } = {}) {
   const counter = new FuseCounter({ get: async <T,>(k: string) => store.get(k) as T | undefined, put: async (k, v) => void store.set(k, v) });
   const ns: FuseStubNs = { idFromName: () => "global", get: () => ({ fetch: (r) => counter.fetch(r, clock.now) }) };
   const houses = new Map<string, { ctx: FakeCtx; shell: OpenHouseShell | null }>();
-  const abortsSoFar = () => [...houses.values()].reduce((t, l) => t + l.ctx.aborts.length, 0);
-  /** the Durable Object side's fuse stub: `fuseMs` away, and cut by an abort while in flight */
-  const doNs: FuseStubNs = {
+  /** fetches a reset cut in flight (before or after they reached the fuse object) */
+  let cutFlushes = 0;
+  /** flushes still in flight when their instance reset (abandoned right before its ctx.abort()) */
+  let abandoned = 0;
+  /**
+   * The Durable Object side's fuse stub as ONE instance sees it: `fuseMs` away, and a fetch its
+   * ctx.abort() catches in flight never settles, whether it had reached the fuse object or not.
+   * That is workerd: a reset instance's I/O is dropped with every continuation it scheduled (and
+   * every timer: see doFuse), and awaiting it from another instance can never succeed.
+   */
+  const nsFor = (live: () => boolean): FuseStubNs => ({
     idFromName: () => "global",
     get: () => ({
       fetch: async (r) => {
-        const epoch = abortsSoFar();
         const ms = o.fuseMs?.() ?? 0;
         if (ms > 0) await new Promise((res) => setTimeout(res, ms));
+        if (!live()) return (cutFlushes++, never<Response>());
         if (o.fuseDown?.()) throw new Error("fuse unreachable");
-        if (abortsSoFar() !== epoch) throw new Error("cut by ctx.abort()");
-        return counter.fetch(r, clock.now);
+        const res = await counter.fetch(r, clock.now);
+        return live() ? res : (cutFlushes++, never<Response>());
       },
     }),
-  };
-  /** reserve() calls that ran (an aborted instance's don't), and the fuse row when each abort ran */
+  });
+  /** reserve() and count() calls that ran (an aborted instance's don't), and the fuse row when each abort ran */
   const reserves: { n: number; ipb: string }[] = [];
+  const counted: { n: number; ipb?: string }[] = [];
   const atAbort: { ip: Record<string, number> }[] = [];
   const logs: { event: string; data?: Record<string, unknown> }[] = [];
   const env: RouterEnv = {
@@ -515,15 +531,25 @@ function world(o: { fuseMs?: () => number; fuseDown?: () => boolean } = {}) {
     RL_SOCKET_GLOBAL_PER_MIN: "600",
   };
   const cap = ipDailyCap(env);
-  let doFuse = new FuseClient(10, 5_000); // index.ts doFuse
+  /**
+   * index.ts doFuse: ONE per isolate, shared by every instance and outliving every reset, as on
+   * workerd (this fake used to swap it at each abort, which hid PR #20 review 2's MAJOR). Its
+   * flush timeout never fires here: workerd cancels a reset instance's timers with it, so a cut
+   * flush never times out and frees itself either (a live one here always answers, or throws).
+   */
+  const doFuse = new FuseClient(10, 5_000, NEVER_MS);
   const flushes: Promise<unknown>[] = [];
+  /** per house: wakes whoever waits on the current instance's flushes when it is reset */
+  const onAbort = new Map<FakeCtx, (() => void)[]>();
   let ids = 0;
   let aborts = 0;
   const mk = (ctx: FakeCtx) => {
-    // this instance's isolate batch; after its abort it does nothing more (workerd)
-    const f = doFuse;
+    // after its abort an instance does nothing more (workerd): its deps stop touching the isolate
     const epoch = ctx.aborts.length;
     const live = () => ctx.aborts.length === epoch;
+    const ns = nsFor(live);
+    const owner = {}; // index.ts fuseOwner
+    const dead = new Promise<void>((r) => onAbort.get(ctx)!.push(r));
     return new OpenHouseShell(ctx, {
       now: () => clock.now,
       id: () => `id${++ids}`,
@@ -532,26 +558,36 @@ function world(o: { fuseMs?: () => number; fuseDown?: () => boolean } = {}) {
       env: "staging",
       count: (n, ipb) => {
         if (!live()) return;
-        f.count(n, ipb);
-        flushes.push(f.tripped(doNs, BUDGET, clock.now, 1, cap));
+        counted.push({ n, ipb });
+        doFuse.count(n, ipb);
+        // ctx.waitUntil: nobody waits on it once the instance is reset (it never settles)
+        flushes.push(Promise.race([doFuse.tripped(ns, BUDGET, clock.now, 1, cap, false, owner), dead]));
       },
       reserve: (n, ipb) => {
         if (!live()) return;
         reserves.push({ n, ipb });
-        f.reserve(n, ipb);
+        doFuse.reserve(n, ipb);
       },
-      hardTripped: () => f.tripped(doNs, BUDGET, clock.now, 1, cap),
-      ipOver: (ipb) => f.ipOver(ipb, cap, clock.now),
-      flushFuse: () => f.drain(doNs, clock.now, cap),
+      hardTripped: async () => live() && doFuse.tripped(ns, BUDGET, clock.now, 1, cap, false, owner),
+      ipOver: (ipb) => doFuse.ipOver(ipb, cap, clock.now),
+      flushFuse: async () => live() && doFuse.drain(ns, clock.now, cap, 2, owner).catch(() => false),
+      abandonFuse: () => {
+        if (!live()) return;
+        const n = inflightOf(doFuse);
+        doFuse.abandon(owner);
+        abandoned += n - inflightOf(doFuse);
+      },
       log: (event, data) => void (live() && logs.push({ event, data })),
     });
   };
   const newCtx = () => {
     const ctx = new FakeCtx();
+    onAbort.set(ctx, []);
     const abort = ctx.abort.bind(ctx);
     ctx.abort = (reason?: string) => {
       // what the fuse object holds at the moment of the abort (anything still in flight is cut)
       atAbort.push({ ip: { ...((store.get("count") as { ip?: Record<string, number> } | undefined)?.ip ?? {}) } });
+      for (const wake of onAbort.get(ctx)!.splice(0)) wake();
       abort(reason);
     };
     return ctx;
@@ -572,10 +608,8 @@ function world(o: { fuseMs?: () => number; fuseDown?: () => boolean } = {}) {
       return "ok";
     } catch (e) {
       if (!(e instanceof AbortedError)) throw e;
-      if (l.shell === s) {
-        l.shell = null;
-        doFuse = new FuseClient(10, 5_000);
-      }
+      // the instance is gone; the isolate (and its fuse batch, doFuse) stays
+      if (l.shell === s) l.shell = null;
       aborts++;
       return "aborted";
     } finally {
@@ -655,10 +689,12 @@ function world(o: { fuseMs?: () => number; fuseDown?: () => boolean } = {}) {
     return row?.ip?.[await ipBucket(SECRET, utcDay(clock.now), ipKey(ip))] ?? 0;
   };
   const bucketOf = (ip: string) => ipBucket(SECRET, utcDay(clock.now), ipKey(ip));
-  return { clock, open, send, burst, tick, fuseTotal, ipUnits, bucketOf, reserves, atAbort, logs, store, get aborts() {
+  return { clock, open, send, burst, tick, fuseTotal, ipUnits, bucketOf, reserves, counted, atAbort, logs, store, doFuse, get aborts() {
     return aborts;
-  }, get doFuse() {
-    return doFuse;
+  }, get cutFlushes() {
+    return cutFlushes;
+  }, get abandoned() {
+    return abandoned;
   } };
 }
 
@@ -743,6 +779,10 @@ async function attack(o: { minutes: number; every: number; delay?: number; N?: n
     resetsRecorded: resets,
     reserves: w.reserves.filter((x) => x.n !== NEW_HOUSE_RESERVE).map((x) => x.n),
     burstDiffs,
+    /** fuse flushes in flight when a reset aborted: cut, they never settle (abandoned first) */
+    abandoned: w.abandoned,
+    /** flushes still in flight once it's all over: none (a cut one would stay forever) */
+    inflight: inflightOf(w.doFuse),
   };
 }
 
@@ -777,12 +817,21 @@ describe("review 5, MAJOR 1 through router + DO + fuse (staging limits): what on
   it("24 h, the same attacker sending its late frames as one burst, the fuse 5-50 ms away: one reserve per reset, each in the fuse before its abort; same cut-off", async () => {
     // was (PR #20 review): 113 resets, the attacker never cut off, the day at 5,006 of 5,000
     const r = await attack({ minutes: 24 * 60 - 5, every: BAR_MS + 1_000, burst: BURST });
-    console.log(`[reset] router+fuse 24 h, burst attacker: resets=${r.resets}; cut off at min ${r.attackerCutOffAtMin}; attacker units=${r.attackerUnits}; day total=${r.fuseTotal} of ${BUDGET}; reserves=${r.reserves.length} (${[...new Set(r.reserves)]}); per-reset reserve in the fuse at the abort, min=${Math.min(...r.burstDiffs)}`);
+    console.log(`[reset] router+fuse 24 h, burst attacker: resets=${r.resets}; cut off at min ${r.attackerCutOffAtMin}; attacker units=${r.attackerUnits}; day total=${r.fuseTotal} of ${BUDGET}; reserves=${r.reserves.length} (${[...new Set(r.reserves)]}); per-reset reserve in the fuse at the abort, min=${Math.min(...r.burstDiffs)}; flushes in flight at the aborts=${r.abandoned}, left in flight=${r.inflight}`);
     expect(r.reserves).toEqual(Array(r.resets).fill(RESET_RESERVE_PER_SOCKET * 8));
+    // the resets did cut flushes in flight (PR #20 review 2), and none was left for a later reset to wait on
+    expect(r.abandoned).toBeGreaterThan(0);
+    expect(r.inflight).toBe(0);
     expect(r.burstDiffs).toHaveLength(r.resets);
     for (const d of r.burstDiffs) expect(d).toBeGreaterThanOrEqual(RESET_RESERVE_PER_SOCKET * 8);
     expect(r.attackerCutOffAtMin).not.toBeNull();
-    expect(r.attackerUnits).toBeLessThanOrEqual(ipDailyCap({ FUSE_DAILY_BUDGET: String(BUDGET) }) + 40);
+    // the share is checked when a connect is accepted and a reset's cost lands after it, so the
+    // reset that crosses it overshoots by at most its own cost: its reserve, its burst's late frames
+    // (counted in full now that a cut flush's units go out again: PR #20 review 2), and its
+    // connect, flood and bar row (~45 units in all here; average per reset = attackerUnits / resets)
+    const oneReset = RESET_RESERVE_PER_SOCKET * 8 + BURST / BILLED_MSGS_PER_REQUEST + 10;
+    expect(r.attackerUnits).toBeLessThanOrEqual(ipDailyCap({ FUSE_DAILY_BUDGET: String(BUDGET) }) + oneReset);
+    expect(r.attackerUnits / r.resets).toBeLessThan(oneReset);
     expect(r.honestRefused).toEqual([]);
     expect(r.honestCuts).toEqual(Array(8).fill(r.resets));
     expect(r.fuseTotal).toBeLessThan(BUDGET * NEW_GAME_SHARE * 0.5);
@@ -886,4 +935,70 @@ describe("PR #20 review, MAJOR 1: a burst zombie resets the house once, and its 
     expect(Date.now() - t).toBeLessThan(5_000);
     expect(w.logs.find((l) => l.event === "reset")?.data).toEqual({ reserved: 33, fuse: "unreachable" });
   });
+});
+
+// ---------------------------------------------------------------- PR #20 review 2: the batch outlives each reset
+
+/**
+ * index.ts keeps ONE fuse batch per isolate (doFuse), and it outlives every instance. The flushes
+ * a burst starts while its reset waits for the fuse are cut by the abort and never settle; they
+ * stayed in the batch's in-flight set, so every later drain() in that isolate waited on them (on
+ * workerd it fails at once: "can never settle"). Later resets were `unreachable` 53/53 and lost 6
+ * of 8 reserves with the fuse 30 ms away. Now a reset abandons its own flushes right before
+ * ctx.abort() (FuseClient.abandon): their units go back into the batch, the next drain starts clean.
+ */
+describe("PR #20 review 2, MAJOR: the isolate's fuse batch outlives each reset, and every later reset still delivers its reserve", () => {
+  /** `p` within `ms`, or a clear failure (a drain waiting on a flush that never settles never aborts) */
+  const within = <T,>(p: Promise<T>, ms: number, what: string): Promise<T> => {
+    let t: ReturnType<typeof setTimeout> | undefined;
+    const late = new Promise<never>((_, rej) => (t = setTimeout(() => rej(new Error(`${what}: no abort after ${ms} ms (its drain is waiting on flushes an earlier reset cut, which never settle)`)), ms)));
+    return Promise.race([p, late]).finally(() => clearTimeout(t));
+  };
+  const CODES = ["K7Q4XM", "H3NW8P", "R2T6YB", "M9F4QD"];
+  /** the zombie writes until its socket is cut: its frames keep starting flushes while the reset waits */
+  const UNTIL_CUT = 5_000;
+  const reserve = RESET_RESERVE_PER_SOCKET * (MAX_PLAYERS - 1);
+
+  for (const ms of [30, 50]) {
+    it(`${CODES.length} burst resets in one isolate (a new house and zombie each), the fuse ${ms} ms away: each reserve is in the fuse before its abort, and counted exactly once`, async () => {
+      const w = world({ fuseMs: () => ms });
+      const rows: string[] = [];
+      const once: { reset: number; charged: number; gained: number }[] = [];
+      for (const [k, code] of CODES.entries()) {
+        for (let i = 0; i < MAX_PLAYERS - 1; i++) expect((await w.open(code, i === 0 ? `u:host${k}` : `a:g${k}-${i}`, `P${i}`, `10.${k}.0.${i + 1}`, i === 0)).ws).not.toBeNull();
+        const zip = `198.51.100.${10 + k}`;
+        const z = (await w.open(code, `a:zed${k}`, "Zed", zip)).ws!;
+        for (let i = 0; i < 12 && !z.closedWith; i++) await w.send(code, z, { type: "ping", t: i });
+        expect(z.closedWith).toMatchObject({ code: CLOSE.rateLimited });
+        const zb = await w.bucketOf(zip);
+        // everything batched so far is in the fuse object: from here on, only this reset adds to the bucket
+        const before = await w.ipUnits(zip);
+        // every other reset: the reset's own bar write tips the batch over FLUSH_EVERY, so that flush
+        // carries the reserve (the case review 2 saw lost on workerd)
+        if (k % 2 === 1) w.doFuse.count(8.5);
+        const [c0, r0, a0, l0, ab0] = [w.counted.length, w.reserves.length, w.atAbort.length, w.logs.length, w.abandoned];
+        const r = await within(w.burst(code, z, UNTIL_CUT), 3_000, `reset ${k + 1}`);
+        expect(r.res).toBe("aborted");
+        expect(w.aborts).toBe(k + 1);
+        // one reserve, delivered before the abort (not "unreachable": no wait on a dead flush)
+        expect(w.reserves.slice(r0)).toEqual([{ n: reserve, ipb: zb }]);
+        expect(w.logs.slice(l0).filter((l) => l.event === "reset").map((l) => l.data)).toEqual([{ reserved: reserve, fuse: "delivered" }]);
+        const atAbort = +((w.atAbort[a0].ip[zb] ?? 0) - before).toFixed(3);
+        expect(atAbort).toBeGreaterThanOrEqual(reserve);
+        // exactly once: once every batch is out, the bucket gained what this reset charged it (the
+        // reserve, the bar's row, the late frames the instance took), no reserve lost or doubled
+        const charged = reserve + w.counted.slice(c0).reduce((t, c) => t + (c.ipb === zb ? c.n : 0), 0);
+        const gained = (await w.ipUnits(zip)) - before;
+        rows.push(`reset ${k + 1}: ${r.delivered} frames; ${w.abandoned - ab0} flushes in flight at the abort (cut); bucket at the abort +${atAbort}; charged ${charged.toFixed(3)}, gained ${gained.toFixed(3)}`);
+        once.push({ reset: k + 1, charged: +charged.toFixed(3), gained: +gained.toFixed(3) });
+      }
+      console.log(`[reset] review 2, fuse ${ms} ms:\n  ${rows.join("\n  ")}`);
+      // within a late frame (1/20 unit): the cut flushes' units arrived once too (put back, sent again)
+      for (const o of once) expect(Math.abs(o.gained - o.charged), JSON.stringify(o)).toBeLessThan(1 / BILLED_MSGS_PER_REQUEST);
+      // the resets did cut flushes in flight (the state that broke every later reset), and none is
+      // left for a later reset to wait on
+      expect(w.abandoned).toBeGreaterThan(0);
+      expect(inflightOf(w.doFuse)).toBe(0);
+    });
+  }
 });

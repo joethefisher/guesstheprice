@@ -41,7 +41,9 @@ const budgetOf = (v: string | undefined) => {
 /**
  * One fuse batch per isolate for the Durable Object side (the router has its own). Small batch
  * and short interval: a batch still pending when the isolate is evicted is lost, so at most
- * 10 units (or 5 s of traffic) per evicted isolate go uncounted.
+ * 10 units (or 5 s of traffic) per evicted isolate go uncounted. It outlives every instance in the
+ * isolate, so each instance tags the flushes it starts (`fuseOwner`) and abandons them before its
+ * ctx.abort() (fuse.ts FuseClient.abandon, PR #20 review 2).
  */
 const doFuse = new FuseClient(10, 5_000);
 
@@ -50,6 +52,8 @@ export class OpenHouseServer extends DurableObject<Env> {
 
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env);
+    // this instance's flushes of the isolate's batch: cut by its ctx.abort(), so abandoned before it
+    const fuseOwner = {};
     this.shell = new OpenHouseShell(ctx as unknown as CtxLike, {
       now: () => Date.now(),
       id: () => randomId(12),
@@ -59,15 +63,17 @@ export class OpenHouseServer extends DurableObject<Env> {
       count: (n, ipb) => {
         doFuse.count(n, ipb);
         // flushes only when a batch is due (fuse.ts); never blocks the game
-        ctx.waitUntil(doFuse.tripped(env.FUSE, budgetOf(env.FUSE_DAILY_BUDGET), Date.now(), 1, ipDailyCap(env)).then(() => undefined, () => undefined));
+        ctx.waitUntil(doFuse.tripped(env.FUSE, budgetOf(env.FUSE_DAILY_BUDGET), Date.now(), 1, ipDailyCap(env), false, fuseOwner).then(() => undefined, () => undefined));
       },
       reserve: (n, ipb) => doFuse.reserve(n, ipb),
       // answered from memory unless a flush is due
-      hardTripped: () => doFuse.tripped(env.FUSE, budgetOf(env.FUSE_DAILY_BUDGET), Date.now(), 1, ipDailyCap(env)),
+      hardTripped: () => doFuse.tripped(env.FUSE, budgetOf(env.FUSE_DAILY_BUDGET), Date.now(), 1, ipDailyCap(env), false, fuseOwner),
       // memory only: the per-bucket totals the last flush brought back
       ipOver: (ipb) => doFuse.ipOver(ipb, ipDailyCap(env), Date.now()),
       // before a reset's ctx.abort(): the flushes in flight, then the rest (fuse.ts drain)
-      flushFuse: () => doFuse.drain(env.FUSE, Date.now(), ipDailyCap(env)).catch(() => false),
+      flushFuse: () => doFuse.drain(env.FUSE, Date.now(), ipDailyCap(env), 2, fuseOwner).catch(() => false),
+      // right before it: this instance's flushes still in flight are about to be cut (fuse.ts abandon)
+      abandonFuse: () => doFuse.abandon(fuseOwner),
       log: (event, data) => console.log(JSON.stringify({ event, ...data })),
     });
     // heartbeats are answered by the edge without waking (or billing) the object; the answer's

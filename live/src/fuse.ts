@@ -154,6 +154,19 @@ export interface FuseStubNs {
   get(id: unknown): { fetch(req: Request): Promise<Response> };
 }
 
+/**
+ * One flush in flight: the oldest batch generation it carries, the batch itself (to put back if it
+ * never arrives), and the Durable Object instance whose code started it (`owner`, index.ts).
+ */
+interface Flight {
+  from: number;
+  add: number;
+  ip: Record<string, number>;
+  owner?: object;
+  /** its batch is back in the open batch already (put back at most once) */
+  back?: boolean;
+}
+
 /** The isolate side: a batch in front of the fuse object. */
 export class FuseClient {
   private pending = 0;
@@ -172,8 +185,14 @@ export class FuseClient {
    */
   private gen = 0;
   private openFrom = 0;
-  /** flushes in flight → the oldest generation each carries: their units are out of memory until the fuse answers */
-  private inflight = new Map<Promise<number | null>, number>();
+  /**
+   * Flushes in flight: their units are out of memory until the fuse answers. The batch is the
+   * isolate's, but each flush belongs to the instance that started it: workerd runs its fetch and
+   * every continuation in that instance's context, so when the instance resets (ctx.abort()) the
+   * flush is cut and never settles, and awaiting it from another instance throws ("This promise
+   * was created by a request that has since ended, so it can never settle"). `abandon` drops them.
+   */
+  private inflight = new Map<Promise<number | null>, Flight>();
   constructor(readonly flushEvery = FLUSH_EVERY, readonly flushMs = FLUSH_MS, readonly timeoutMs = FUSE_TIMEOUT_MS, readonly name = "global") {}
 
   /** Today's count as of the last flush. */
@@ -207,7 +226,7 @@ export class FuseClient {
    * True when today's count has reached `share` of the budget. Flushes the batch when one is due
    * (or never was, or `force` and there is one); otherwise answers from memory.
    */
-  async tripped(ns: FuseStubNs | undefined, budget: number, now: number, share = 1, ipCap = Math.floor(budget * IP_DAILY_SHARE), force = false): Promise<boolean> {
+  async tripped(ns: FuseStubNs | undefined, budget: number, now: number, share = 1, ipCap = Math.floor(budget * IP_DAILY_SHARE), force = false, owner?: object): Promise<boolean> {
     const day = utcDay(now);
     this.rollDay(now);
     const limit = Math.max(1, Math.floor(budget * share));
@@ -215,7 +234,7 @@ export class FuseClient {
     if (!ns) return false;
     const due = this.lastFlush === -Infinity || this.pending >= this.flushEvery || (this.pending > 0 && now - this.lastFlush >= this.flushMs) || (force && (this.pending > 0 || this.pendingIp.size > 0));
     if (!due) return false;
-    const n = await this.flush(ns, now, ipCap);
+    const n = await this.flush(ns, now, ipCap, owner);
     return n !== null && n >= limit;
   }
 
@@ -226,36 +245,77 @@ export class FuseClient {
    * sending while the reset waits). Each round waits for one fetch (FUSE_TIMEOUT_MS at most); after
    * `tries` + 1 rounds the fuse is unreachable and it resolves false (fail open).
    *
-   * For the reset (shell.ts lateFrame): ctx.abort() cuts every fetch still in flight, and the units
-   * a cut flush carried are gone, the reset's reserve included (PR #20 review, MAJOR 1).
+   * For the reset (shell.ts lateFrame): ctx.abort() cuts every fetch still in flight, so the reserve
+   * must have arrived before it (PR #20 review, MAJOR 1). The flushes started meanwhile are cut
+   * anyway: the reset abandons them first, and their units go out again with the next flush.
+   *
+   * A flush another instance started that can never settle (that instance was reset without
+   * `abandon`) doesn't hold a drain up (PR #20 review 2): awaiting it throws on workerd, so it's
+   * dropped and its batch put back to go out again; and a round never waits longer than a live
+   * flush can take (its own timeout), in case one simply never answers.
    */
-  async drain(ns: FuseStubNs | undefined, now: number, ipCap: number, tries = 2): Promise<boolean> {
+  async drain(ns: FuseStubNs | undefined, now: number, ipCap: number, tries = 2, owner?: object): Promise<boolean> {
     if (!ns) return false;
     this.rollDay(now);
     const upTo = this.gen; // everything batched so far is in generations <= upTo
     for (let round = 0; ; round++) {
       if (this.oldestUnsent() > upTo) return true;
       if (round > tries) return false;
-      const carrying = [...this.inflight].filter(([, from]) => from <= upTo).map(([p]) => p);
-      if (carrying.length) await Promise.all(carrying);
-      else await this.flush(ns, now, ipCap);
+      const carrying = [...this.inflight].filter(([, f]) => f.from <= upTo);
+      if (carrying.length) await this.settled(carrying.map(([p, f]) => p.then(() => undefined, () => this.drop(p, f))));
+      else await this.flush(ns, now, ipCap, owner);
     }
+  }
+
+  /**
+   * The instance `owner` is about to reset (shell.ts lateFrame, right before ctx.abort()): the
+   * flushes it started will be cut and never settle. Forget them and put their batches back (to go
+   * out with the next flush; one that had already reached the fuse counts twice: the safe side), so
+   * the next drain in this isolate starts clean instead of waiting on them (PR #20 review 2).
+   */
+  abandon(owner: object): void {
+    for (const [p, f] of this.inflight) if (f.owner === owner) this.drop(p, f);
+  }
+
+  /** All of `ps`, or the longest a live flush can take (its own timeout), whichever is first. */
+  private async settled(ps: Promise<void>[]): Promise<void> {
+    let t: ReturnType<typeof setTimeout> | undefined;
+    await Promise.race([Promise.all(ps), new Promise<void>((r) => (t = setTimeout(r, this.timeoutMs)))]);
+    clearTimeout(t);
+  }
+
+  /** A flush that will never answer: out of `inflight`, its batch back in the open batch. */
+  private drop(p: Promise<number | null>, f: Flight): void {
+    if (this.inflight.get(p) === f) this.inflight.delete(p);
+    this.putBack(f);
+  }
+
+  /** A flush's batch back into the open batch, once (it failed, or it never will answer). */
+  private putBack(f: Flight): void {
+    if (f.back) return;
+    f.back = true;
+    this.pending += f.add - 1;
+    for (const [b, u] of Object.entries(f.ip)) this.pendingIp.set(b, (this.pendingIp.get(b) ?? 0) + u);
+    this.openFrom = Math.min(this.openFrom, f.from);
   }
 
   /** The oldest generation whose units haven't reached the fuse object yet (Infinity: none). */
   private oldestUnsent(): number {
     let m = this.pending > 0 || this.pendingIp.size > 0 ? this.openFrom : Infinity;
-    for (const from of this.inflight.values()) m = Math.min(m, from);
+    for (const f of this.inflight.values()) m = Math.min(m, f.from);
     return m;
   }
 
-  /** Send this isolate's batch: today's count, or null (the fuse couldn't be reached: the batch is kept). */
-  private flush(ns: FuseStubNs, now: number, ipCap: number): Promise<number | null> {
+  /**
+   * Send this isolate's batch: today's count, or null (the fuse couldn't be reached: the batch is
+   * kept). `owner`: the Durable Object instance whose code runs it (abandon).
+   */
+  private flush(ns: FuseStubNs, now: number, ipCap: number, owner?: object): Promise<number | null> {
     const day = utcDay(now);
     const add = Math.ceil(this.pending) + 1; // +1: the flush is itself a Durable Object request
     const ip: Record<string, number> = {};
     for (const [b, u] of this.pendingIp) ip[b] = Math.ceil(u * 1000) / 1000;
-    const from = this.openFrom;
+    const flight: Flight = { from: this.openFrom, add, ip, owner };
     this.gen++;
     this.openFrom = this.gen;
     this.pending = 0;
@@ -280,14 +340,12 @@ export class FuseClient {
         return r.n;
       } catch {
         // fail open, keep the batch for the next flush (counted twice at worst: the safe side)
-        this.pending += add - 1;
-        for (const [b, u] of Object.entries(ip)) this.pendingIp.set(b, (this.pendingIp.get(b) ?? 0) + u);
-        this.openFrom = Math.min(this.openFrom, from);
+        this.putBack(flight);
         return null;
       }
     };
     const p: Promise<number | null> = send().finally(() => this.inflight.delete(p));
-    this.inflight.set(p, from);
+    this.inflight.set(p, flight);
     return p;
   }
 

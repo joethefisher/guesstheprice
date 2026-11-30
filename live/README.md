@@ -300,9 +300,26 @@ flushes in flight that carry what was batched before the reset, then the rest (e
 by `FUSE_TIMEOUT_MS`; an unreachable fuse fails open after 3 and the reset still happens).
 Tests: `reset.test.ts` (unit) bursts 300 late frames with the fuse 1-50 ms away, an abort cutting
 every fetch in flight: 1 reset, 1 reserve, in the fuse at the abort; the same all-day attacker
-sending bursts: 29 resets, cut off at 4.9 h, the day at 1,524 of 5,000. `test/integration/reset.test.ts`
-#4 writes 400 frames in one TCP write and reads the fuse row from workerd's own storage: +1
-reserve each time (the old code: +2).
+sending bursts: 22-23 resets, cut off at 3.7-3.9 h, the day at 1,391-1,455 of 5,000.
+`test/integration/reset.test.ts` #4 writes 400 frames in one TCP write and reads the fuse row from
+workerd's own storage: +1 reserve each time (the old code: +2).
+
+**The batch outlives the reset (PR #20 review 2).** `index.ts` keeps one fuse batch per isolate
+(`doFuse`), shared by every instance. The flushes a burst starts while its reset waits are cut by
+the abort and never settle (workerd: awaiting one from another instance throws "can never
+settle"); they stayed in the batch's in-flight set, so every later reset in that isolate gave up
+at once: on `wrangler dev` with the fuse 30 ms away, the first reset `delivered` 10/10, later
+resets `unreachable` 53/53, 6 of 8 reserves lost. Now each flush is tagged with the instance that
+started it, and a reset calls `FuseClient.abandon()` right before `ctx.abort()`: its flushes leave
+the in-flight set and their units go back into the batch (one that had already landed counts
+twice: the safe side). A dead flush nobody abandoned is dropped when an await on it throws, and a
+drain round never waits longer than `FUSE_TIMEOUT_MS`. The unit fake now shares one `doFuse`
+across aborts and a cut fetch never settles, as on workerd (it used to swap in a fresh batch at
+each abort, which hid this; the honest count is why the all-day attacker above is cut off
+earlier). Tests: `reset.test.ts` "review 2" (4 resets in one isolate, every reserve in the fuse
+before its abort and counted exactly once), `fuse.test.ts` (abandon, dead flushes), and
+`test/integration/fuse-latency.test.ts`: a second `wrangler dev` on a test-only entry
+(`fuse-latency-worker.ts`, the fuse 30 ms away; never deployed), 3 resets, all `delivered`.
 
 **Reconnect backoff (client contract).** The early-reveal hold runs `RESUME_GRACE_MS` (10 s)
 from the first player's return; partysocket's default retry cap is also 10 s, so a player back

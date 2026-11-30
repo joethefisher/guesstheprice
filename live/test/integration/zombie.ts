@@ -28,9 +28,10 @@ export class Zombie {
   private upgraded = false;
   private sock!: net.Socket;
 
-  static async connect(code: string, pk: string, name: string): Promise<Zombie> {
+  /** `base`: another local `wrangler dev` than the suite's (fuse-latency.test.ts) */
+  static async connect(code: string, pk: string, name: string, base = BASE): Promise<Zombie> {
     const z = new Zombie();
-    const url = new URL(BASE);
+    const url = new URL(base);
     const now = Math.floor(Date.now() / 1000);
     const token = await signTicket({ v: 1, code, pk, name, si: pk.startsWith("u:"), iat: now, exp: now + 600 }, SECRET);
     await new Promise<void>((resolve, reject) => {

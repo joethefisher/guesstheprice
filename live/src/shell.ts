@@ -30,8 +30,10 @@
  *    State is already stored (the presence invariant), so the reset loses nothing but sockets;
  *    the other players reconnect (and a round in play waits for them: engine RESUME_GRACE_MS).
  *    Their reconnects are the offender's doing: RESET_RESERVE_PER_SOCKET is reserved on its IP
- *    bucket for each socket the reset cuts. One reset and one reserve per instance, and the reserve
- *    reaches the fuse before the abort (lateFrame: `resetting`, flushFuse).
+ *    bucket for each socket the reset cuts. One reset and one reserve per instance, the reserve
+ *    reaches the fuse before the abort, and the flushes the abort cuts leave the isolate's drain
+ *    state with it, so every later reset does the same (lateFrame: `resetting`, flushFuse,
+ *    abandonFuse).
  *  - Refused connects never get a socket here (review 5): connect() decides every refusal (taking
  *    a break, unknown open house, barred, kicked, full, ended) BEFORE ctx.acceptWebSocket and
  *    returns it; index.ts answers it as a plain HTTP response and the Worker closes the client's
@@ -102,6 +104,12 @@ export interface ShellDeps {
    * carried is gone. Resolves true when it all arrived, false when the fuse couldn't be reached.
    */
   flushFuse?(): Promise<boolean | void>;
+  /**
+   * Right before ctx.abort(): the fuse flushes this instance started and still in flight are about
+   * to be cut, and would never settle. The isolate's batch forgets them and takes their units back
+   * (fuse.ts FuseClient.abandon), so the next reset in this isolate doesn't wait on them.
+   */
+  abandonFuse?(): void;
   log?(event: string, data?: Record<string, unknown>): void;
 }
 
@@ -261,6 +269,11 @@ export class OpenHouseShell {
    * decided synchronously (`resetting`, before any await) and every later late frame returns; and
    * the abort waits for the reserve to REACH the fuse object (flushFuse: the flushes in flight,
    * then the rest), so an abort can't cut it.
+   *
+   * The fuse batch is the isolate's and outlives this instance (PR #20 review 2): the flushes the
+   * burst starts during that wait are cut by the abort and never settle, and the next reset in the
+   * isolate used to wait on them, fail at once ("unreachable") and abort, cutting its own reserve.
+   * abandonFuse, right before the abort, takes them out of the drain state and their units back.
    */
   private async lateFrame(ws: WsLike, a: Attachment & { closing: NonNullable<Attachment["closing"]> }): Promise<void> {
     if (this.resetting) return;
@@ -293,6 +306,13 @@ export class OpenHouseShell {
       const delivered = await this.deps.flushFuse?.();
       this.deps.log?.("reset", { reserved, fuse: delivered === undefined ? "none" : delivered ? "delivered" : "unreachable" });
     } finally {
+      // the flushes the burst started meanwhile are cut by the abort: out of the isolate's drain
+      // state first (PR #20 review 2), or every later reset in this isolate waits on them
+      try {
+        this.deps.abandonFuse?.();
+      } catch {
+        /* never in the way of the reset */
+      }
       // whatever failed above, the zombie is cut: the bar or the reserve may be missing, never the reset
       this.ctx.abort?.("a closed socket kept sending");
     }

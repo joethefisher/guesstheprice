@@ -25,11 +25,13 @@ export class Client {
   private waiters: (() => void)[] = [];
   private beat: ReturnType<typeof setInterval> | null = null;
 
-  static async connect(code: string, pk: string, name: string, opts: { host?: boolean; token?: string; origin?: string } = {}): Promise<Client> {
+  /** `base`: another local `wrangler dev` than the suite's (fuse-latency.test.ts) */
+  static async connect(code: string, pk: string, name: string, opts: { host?: boolean; token?: string; origin?: string; base?: string } = {}): Promise<Client> {
     const c = new Client();
     const now = Math.floor(Date.now() / 1000);
     const token = opts.token ?? (await signTicket({ v: 1, code, pk, name, si: pk.startsWith("u:"), host: opts.host, iat: now, exp: now + 600 }, SECRET));
-    c.ws = new WebSocket(`${WS_BASE}/parties/open-house/${code}?token=${encodeURIComponent(token)}`, { headers: { origin: opts.origin ?? ORIGIN } });
+    const wsBase = opts.base ? opts.base.replace(/^http/, "ws") : WS_BASE;
+    c.ws = new WebSocket(`${wsBase}/parties/open-house/${code}?token=${encodeURIComponent(token)}`, { headers: { origin: opts.origin ?? ORIGIN } });
     c.ws.on("message", (d) => {
       const raw = d.toString();
       if (raw === "h") {
