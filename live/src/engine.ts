@@ -33,6 +33,7 @@ import {
   PROTOCOL_V,
   RESULTS_MAX_ATTEMPTS,
   RESULTS_WATCHDOG_MS,
+  RESUME_GRACE_MS,
   REVEAL_MS,
   Settings,
   cleanName,
@@ -53,7 +54,7 @@ import {
 
 export const STATE_V = 1;
 
-export type TimerName = "countdownEnd" | "dealDeadline" | "roundEnd" | "revealEnd" | "hostCheck" | "lobbyPrune" | "idleExpire" | "resultsRetry";
+export type TimerName = "countdownEnd" | "dealDeadline" | "roundEnd" | "revealEnd" | "hostCheck" | "lobbyPrune" | "idleExpire" | "resultsRetry" | "resumeGrace";
 
 export interface PlayerRec {
   id: string;
@@ -87,6 +88,12 @@ export interface RoundRec {
   active: string[];
   guesses: Record<string, { value: number; at: number }>;
   results: RoundResult[] | null;
+  /**
+   * Active players a wake found without a socket while storage had them online (an object reset,
+   * a restart) and who hadn't locked: until the `resumeGrace` timer, the early reveal waits for
+   * them (review 5). Never sent to a client.
+   */
+  waitFor?: string[];
 }
 
 export interface GameRec {
@@ -535,6 +542,12 @@ function onTimer(c: Ctx, name: TimerName): void {
     case "idleExpire":
       expire(c);
       return;
+    case "resumeGrace": {
+      // the grace is over: settle() (right after this) reveals early if every connected player locked
+      const r = s.phase === "round" && s.game ? s.game.rounds[s.game.n - 1] : undefined;
+      if (r) delete r.waitFor;
+      return;
+    }
     case "resultsRetry":
       // a backoff after a failure, or the watchdog for a call that never reported back
       if (!s.results) return;
@@ -671,7 +684,7 @@ function onResume(c: Ctx, live: { conn: string; playerId: string }[]): void {
   const sockets = new Map(live.map((l) => [l.playerId, l.conn]));
   // peers already saw every connect and drop as it happened; they only need a new `players`
   // frame if someone they last saw online has no socket any more (not on a plain wake)
-  let vanished = false;
+  const vanished: string[] = [];
   for (const p of s.players) {
     const conn = p.left ? undefined : sockets.get(p.id);
     if (conn) {
@@ -681,11 +694,30 @@ function onResume(c: Ctx, live: { conn: string; playerId: string }[]): void {
       p.conn = null;
       if (p.offlineSince === null && !p.left) {
         p.offlineSince = c.now;
-        vanished = true;
+        vanished.push(p.id);
       }
     }
   }
-  if (vanished && live.length) broadcastPlayers(c);
+  if (vanished.length && live.length) broadcastPlayers(c);
+  holdForVanished(c, vanished);
+}
+
+/**
+ * Review 5: a reset (or a restart) mid-round cuts every socket at once, and the first player back
+ * used to be "every connected player": if they had locked, the round revealed at once and everyone
+ * else scored 0 (a griefer with a spare identity could do that every round). So the players the
+ * wake found gone, who are in this round and haven't locked, are waited for: the early reveal is
+ * held until RESUME_GRACE_MS after the wake (a second wake extends it). The round timer is not
+ * touched: a timed round still ends at `endsAt`.
+ */
+function holdForVanished(c: Ctx, vanished: string[]): void {
+  const s = c.s;
+  if (s.phase !== "round" || !s.game) return;
+  const r = s.game.rounds[s.game.n - 1];
+  const wait = vanished.filter((id) => r.active.includes(id) && !r.guesses[id]);
+  if (!wait.length) return;
+  r.waitFor = [...new Set([...(r.waitFor ?? []), ...wait])];
+  s.timers.resumeGrace = Math.max(s.timers.resumeGrace ?? 0, c.now + RESUME_GRACE_MS);
 }
 
 // TODO(review finding 7, deferred; README "Known gaps"): `left` records are never dropped, so the
@@ -908,7 +940,15 @@ function maybeEarlyReveal(c: Ctx): void {
     const p = byId(s, id);
     return p && p.conn !== null && !p.left;
   });
-  if (live.length > 0 && live.every((id) => r.guesses[id])) reveal(c);
+  if (!(live.length > 0 && live.every((id) => r.guesses[id]))) return;
+  // after a reset: players cut by it may still be on their way back (holdForVanished)
+  const graceUntil = s.timers.resumeGrace;
+  const waiting = (r.waitFor ?? []).some((id) => {
+    const p = byId(s, id);
+    return p && p.conn === null && !p.left && !r.guesses[id];
+  });
+  if (graceUntil !== undefined && graceUntil > c.now && waiting) return;
+  reveal(c);
 }
 
 /** round(n) → reveal(n). The ONLY place a round's answer enters a message. */
@@ -925,6 +965,8 @@ function reveal(c: Ctx): void {
   });
   s.phase = "reveal";
   delete s.timers.roundEnd;
+  delete s.timers.resumeGrace;
+  delete r.waitFor;
   const nextAt = c.now + REVEAL_MS;
   s.timers.revealEnd = nextAt;
   s.lastReveal = {

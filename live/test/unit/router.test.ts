@@ -4,6 +4,7 @@ import { signTicket, verifyTicket, type TicketClaims } from "../../src/ticket";
 import { FuseClient, FuseCounter, type FuseStubNs } from "../../src/fuse";
 import { KillSwitch } from "../../src/killswitch";
 import { CLOSE } from "../../src/protocol";
+import { REFUSE_HEADER, refusalResponse, type Refusal } from "../../src/refusal";
 import { generateCode, normalizeCode, CODE_ALPHABET } from "../../src/codes";
 import { T0 } from "../helpers";
 
@@ -73,6 +74,36 @@ describe("router", () => {
     expect(JSON.parse(fwd.headers.get("x-oh-player")!)).toEqual({ code: "K7Q4XM", pk: "a:pid-1", name: "Blake", si: false, host: true });
     expect(fwd.headers.get("x-oh-accept-new")).toBe("1");
     expect(fwd.headers.get("upgrade")).toBe("websocket");
+  });
+
+  it("review 5: a refusal from the Durable Object (not a 101) is closed by the Worker, its frames first; an accepted socket passes through", async () => {
+    const sent: { code: number; reason: string; frames: unknown[] }[] = [];
+    const refusals: Refusal[] = [
+      { code: CLOSE.full, reason: "full", frames: [{ type: "error", code: "full", message: "This open house is full (12 players)" }] },
+      { code: CLOSE.kicked, reason: "removed", frames: [{ type: "kicked" }] },
+      { code: CLOSE.rateLimited, reason: "rate limited", frames: [] },
+    ];
+    let next: Refusal | null = null;
+    const h = harness({
+      OPEN_HOUSE: { idFromName: (n) => n, get: () => ({ fetch: async () => (next ? refusalResponse(next) : new Response("accepted", { status: 200 })) }) },
+    });
+    h.deps.refuseWs = (code: number, reason: string, frames: readonly unknown[] = []) => {
+      sent.push({ code, reason, frames: [...frames] });
+      return new Response(null, { status: 299, headers: { "x-close": String(code), "x-reason": reason } });
+    };
+    const t = await signTicket(claims(), SECRET);
+    for (const r of refusals) {
+      next = r;
+      const res = await h.ws("/parties/open-house/K7Q4XM", t);
+      expect(res.headers.get("x-close")).toBe(String(r.code));
+      expect(res.headers.has(REFUSE_HEADER)).toBe(false); // the object's answer never reaches the client
+    }
+    expect(sent).toEqual(refusals);
+    // a malformed refusal still closes (4503), never passes the object's answer through
+    const bad = harness({ OPEN_HOUSE: { idFromName: (n) => n, get: () => ({ fetch: async () => new Response("nope", { status: 503, headers: { [REFUSE_HEADER]: "x" } }) }) } });
+    expect((await bad.ws("/parties/open-house/K7Q4XM", t)).headers.get("x-close")).toBe(String(CLOSE.break));
+    next = null;
+    expect(await (await h.ws("/parties/open-house/K7Q4XM", t)).text()).toBe("accepted");
   });
 
   it("a forged x-oh-player header from the client is overwritten", async () => {

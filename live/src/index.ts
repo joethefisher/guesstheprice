@@ -8,7 +8,8 @@ import { ipDailyCap, route, type RouterEnv } from "./router";
 import { OpenHouseShell, type CtxLike, type WsLike } from "./shell";
 import { FixtureDealer, HttpDealer, type Dealer, type FixtureHouse } from "./dealer";
 import { FUSE_DEFAULT, FuseClient, FuseCounter, type FuseStorageLike } from "./fuse";
-import { CLOSE, HEARTBEAT } from "./protocol";
+import { CLOSE, HEARTBEAT, type ServerMsg } from "./protocol";
+import { refusalResponse } from "./refusal";
 import { randomId } from "./codes";
 import type { Player } from "./ticket";
 import fixtures from "../fixtures/listings.json";
@@ -65,6 +66,7 @@ export class OpenHouseServer extends DurableObject<Env> {
       hardTripped: () => doFuse.tripped(env.FUSE, budgetOf(env.FUSE_DAILY_BUDGET), Date.now(), 1, ipDailyCap(env)),
       // memory only: the per-bucket totals the last flush brought back
       ipOver: (ipb) => doFuse.ipOver(ipb, ipDailyCap(env), Date.now()),
+      flushFuse: () => doFuse.tripped(env.FUSE, budgetOf(env.FUSE_DAILY_BUDGET), Date.now(), 1, ipDailyCap(env), true).then(() => undefined, () => undefined),
       log: (event, data) => console.log(JSON.stringify({ event, ...data })),
     });
     // heartbeats are answered by the edge without waking (or billing) the object; the answer's
@@ -85,7 +87,10 @@ export class OpenHouseServer extends DurableObject<Env> {
     const pair = new WebSocketPair();
     const [client, server] = Object.values(pair);
     const ipb = req.headers.get("x-oh-ipb");
-    await this.shell.connect(server as unknown as WsLike, player, req.headers.get("x-oh-accept-new") === "1", ipb && /^[0-9a-f]{5}$/.test(ipb) ? ipb : undefined);
+    const refused = await this.shell.connect(server as unknown as WsLike, player, req.headers.get("x-oh-accept-new") === "1", ipb && /^[0-9a-f]{5}$/.test(ipb) ? ipb : undefined);
+    // refused before it was accepted: no socket here (the pair is dropped); the Worker closes the
+    // client's socket itself (router.ts, refusal.ts)
+    if (refused) return refusalResponse(refused);
     return new Response(null, { status: 101, webSocket: client });
   }
 
@@ -125,10 +130,12 @@ export class Fuse extends DurableObject<Env> {
   }
 }
 
-function refuseWs(code: number, reason: string): Response {
+/** A refused upgrade, answered in the Worker: frames, then the close (no Durable Object holds it). */
+function refuseWs(code: number, reason: string, frames: readonly ServerMsg[] = []): Response {
   const pair = new WebSocketPair();
   const [client, server] = Object.values(pair);
   server.accept();
+  for (const f of frames) server.send(JSON.stringify(f));
   server.close(code, reason);
   return new Response(null, { status: 101, webSocket: client });
 }

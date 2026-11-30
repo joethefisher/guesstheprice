@@ -15,7 +15,7 @@
  * Finding 3 is at the end: a connect landing on a due timer gets its `welcome` first.
  */
 import { describe, expect, it } from "vitest";
-import { AbortedError, FakeCtx, FakeWs, T0, fixtureDealer } from "../helpers";
+import { AbortedError, FakeCtx, FakeWs, T0, connectWs, fixtureDealer } from "../helpers";
 import { BAR_MS, LATE_MAX, OpenHouseShell, type ShellDeps } from "../../src/shell";
 import { CLOSE, COUNTDOWN_MS, HOST_OFFLINE_MS, LOBBY_OFFLINE_MS, STALE_MS, type ClientMsg, type ServerMsg } from "../../src/protocol";
 import type { EngineState } from "../../src/engine";
@@ -75,7 +75,7 @@ function house(opts: { evict?: boolean } = {}) {
     event,
     async join(pk: string, name: string, opts: { host?: boolean; ipb?: string; beat?: boolean } = {}): Promise<FakeWs> {
       const ws = new FakeWs();
-      await event((s) => s.connect(ws, player(pk, name, opts.host), true, opts.ipb));
+      await event(async (s) => void (await connectWs(s, ws, player(pk, name, opts.host), true, opts.ipb)));
       if (opts.beat ?? true) beating.add(ws);
       return ws;
     },

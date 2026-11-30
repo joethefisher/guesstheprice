@@ -21,9 +21,14 @@
  * `new PartySocket({ host, party: "open-house", room: code, query: async () => ({ token }) })`.
  * A refused upgrade is answered with an accepted-then-closed socket carrying the close code
  * (4001 bad token, 4004 bad code, 4029 rate limited, 4503 break): a browser can't read an HTTP
- * status on a failed upgrade, but it can read a close code.
+ * status on a failed upgrade, but it can read a close code. That socket is the WORKER's, never a
+ * Durable Object's: refusals only the object can decide (an unknown open house while new ones
+ * are off, a barred key, kicked, full, ended) come back from it as a plain HTTP answer before it
+ * accepts anything (refusal.ts), and are closed here the same way, with the object's frames first.
+ * So a refused client can't send a frame into the object (review 5).
  */
-import { PROTOCOL_V, CLOSE } from "./protocol";
+import { PROTOCOL_V, CLOSE, type ServerMsg } from "./protocol";
+import { readRefusal } from "./refusal";
 import { normalizeCode } from "./codes";
 import { verifyTicket, type Player } from "./ticket";
 import { FUSE_DEFAULT, FuseClient, IP_DAILY_SHARE, NEW_GAME_SHARE, utcDay, type FuseStubNs } from "./fuse";
@@ -65,8 +70,8 @@ export interface RouterEnv {
 
 export interface RouteDeps {
   now?: () => number;
-  /** An accepted server socket closed with `code` (workerd: WebSocketPair). */
-  refuseWs: (code: number, reason: string) => Response;
+  /** An accepted server socket in the Worker, sent `frames` then closed with `code` (workerd: WebSocketPair). */
+  refuseWs: (code: number, reason: string, frames?: readonly ServerMsg[]) => Response;
   fuse?: FuseClient;
   kill?: KillSwitch;
   limiter?: FixedWindowLimiter;
@@ -258,5 +263,9 @@ export async function route(req: Request, env: RouterEnv, deps: RouteDeps): Prom
   headers.set("x-oh-player", JSON.stringify(t.player satisfies Player));
   headers.set("x-oh-accept-new", acceptNew ? "1" : "0");
   headers.set("x-oh-ipb", ipb);
-  return stub.fetch(new Request("https://open-house/ws", { method: "GET", headers }));
+  const res = await stub.fetch(new Request("https://open-house/ws", { method: "GET", headers }));
+  // the object refused before accepting (refusal.ts): the client's socket is closed here
+  const refused = await readRefusal(res);
+  if (refused) return deps.refuseWs(refused.code, refused.reason, refused.frames);
+  return res;
 }

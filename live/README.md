@@ -26,8 +26,9 @@ Browser ──HTTPS──> Next (Vercel): pages, /api/open-house/* (P1), identit
 |---|---|
 | `src/engine.ts` | **All game rules.** Pure reducer `reduce(state, event, now) → { state, effects }`. No I/O, clock or randomness. |
 | `src/protocol.ts` | Protocol v1: zod schemas for every client→server and server→client message, limits, close codes. |
-| `src/shell.ts` | The DO body: parses frames (strikes, 3 msg/s + 1 write/s buckets, heartbeat sweep, hard-fuse cut-off), runs the engine, persists state, keeps the alarm on the earliest timer, performs effects, runs dealer calls in the background, marks the sockets it closes (and resets the object to cut one that keeps sending). Node-testable (fake ctx). |
-| `src/router.ts` | Worker routes and every edge refusal, before any DO wakes: per-IP request limit first (every route), then path/Origin/code, per-IP socket limit, the ticket, the fuse + per-IP daily share, and last the global socket limiter (so bad tickets can't use it up). |
+| `src/shell.ts` | The DO body: decides every connect-time refusal before accepting a socket, parses frames (strikes, 3 msg/s + 1 write/s buckets, heartbeat sweep, hard-fuse cut-off), runs the engine, persists state, keeps the alarm on the earliest timer, performs effects, runs dealer calls in the background, marks the sockets it closes (and resets the object to cut one that keeps sending). Node-testable (fake ctx). |
+| `src/router.ts` | Worker routes and every edge refusal, before any DO wakes: per-IP request limit first (every route), then path/Origin/code, per-IP socket limit, the ticket, the fuse + per-IP daily share, and last the global socket limiter (so bad tickets can't use it up). It also closes, on its own socket, the connects the DO refused. |
+| `src/refusal.ts` | How the DO hands a refusal to the Worker: a plain HTTP answer (`x-oh-refuse` + close code, reason, frames), never a socket in the DO (review 5). |
 | `src/ticket.ts` | HS256 join tickets: `verifyTicket` here, `signTicket` = the reference for P1's ticket route. |
 | `src/dealer.ts` | `Dealer` interface; `FixtureDealer` (fixtures/listings.json) and `HttpDealer` (spec §8 HMAC endpoints), plus `verifyInternalHmac`, the reference check for P1. |
 | `src/fuse.ts`, `src/killswitch.ts` | Daily budget fuse and the `ACCEPT_NEW_GAMES` kill switch (adapted from voiceracer's worker). |
@@ -98,6 +99,13 @@ Rate limits per socket: 3 msgs/s (burst 10, over → `4029`); state-changing mes
 | `emote {playerId, emote}`, `host {hostId}`, `kicked`, `pong {t, serverNow}` | |
 | `error {code, message}` | validation / permission; also right before a refusal close (`full`, `break`, `expired`) |
 
+A refused connect (every close code below except `4000`, `4009`, `4010` and a live socket's `4029` /
+`4503`) is answered by the **Worker**, on a socket of its own: its frames, then the close. The
+Durable Object decides the refusals only it can (unknown open house while new ones are off, a
+barred key, kicked, full, ended) before it accepts anything and returns them as a plain HTTP
+answer (`refusal.ts`), so a refused client never has a socket in the object and nothing it sends
+reaches it. The client sees the same frames and close code either way.
+
 **Close codes**: `4000` 3 invalid messages · `4001` bad/expired ticket (fetch a new one, retry) ·
 `4003` full (12) · `4004` unknown/expired open house · `4008` kicked · `4009` replaced by another tab
 (don't retry) · `4010` no heartbeat (reconnect) · `4029` rate limited · `4503` taking a break
@@ -110,7 +118,10 @@ reconnecting alone); no guess = 0; standings by total, then lower Σ errorPct, t
 lobby an offline player is removed after 60 s; host offline > 15 s → earliest-joined connected
 player hosts (explicit `leave` migrates at once); the creator takes the host seat from an
 earlier guest on their FIRST arrival only (back after a prune or a leave, a normal player); kick bans the playerKey for the open house's
-life; rematch keeps settings and connected players and deals unused houses; expiry after 2 h with
+life; after an object reset or a restart mid-round (a wake that finds players storage has online
+without a socket), the early reveal waits `RESUME_GRACE_MS` (10 s) for the ones who hadn't locked
+(the round timer still ends the round on time; review 5); rematch keeps settings and connected
+players and deals unused houses; expiry after 2 h with
 nobody connected or 24 h total leaves a tombstone so the code can't come back. Calls that never
 report back survive a restart: a deal not landed within 20 s returns everyone to the lobby, and
 results are retried by a stored 30 s watchdog (≤ 5 attempts, 5/10/20/40 s backoff on failures). Scoring is the
@@ -253,11 +264,38 @@ terminate, so a marked socket that sends `LATE_MAX` (20) frames gets the object 
 resets a Durable Object"; verified on `wrangler dev`: every socket of that open house is cut, the
 zombie's TCP included), after barring it from that open house for `BAR_MS` (10 min, close 4029):
 its player key from anywhere, and new keys from its IP bucket (players already in the house, e.g.
-a household behind the same NAT, still get back in), so a griefer can't reset a house over and over. State is already
-stored (the presence invariant), so the reset only costs the other players a reconnect. 10,000
-frames after a close now cost 2 units. `FakeCtx` lists closing sockets the way workerd does (a
-server-closed `FakeWs` stays listed until `drop()`); `test/unit/closing.test.ts` and
-`test/integration/closing.test.ts` (a raw-TCP client that never answers a close) cover it.
+a household behind the same NAT, still get back in). State is already stored (the presence
+invariant), so the reset only costs the other players a reconnect, and a round in play waits
+`RESUME_GRACE_MS` for them (below). 10,000 frames after a close now cost 2 units. `FakeCtx`
+lists closing sockets the way workerd does (a server-closed `FakeWs` stays listed until
+`drop()`); `test/unit/closing.test.ts` and `test/integration/closing.test.ts` (a raw-TCP client
+that never answers a close) cover it.
+
+**Refused before accepted (review 5).** The bar used to be checked after the object had accepted
+the socket: the barred client was closed 4029, its 20 late frames reset the house again and
+renewed the bar (6/6 on workerd; with the router and fuse, one address in an 8-player lobby reset
+it 100 times in 10 min). Now `shell.connect()` decides every refusal (break, unknown, barred,
+kicked, full, ended) before `ctx.acceptWebSocket`; the engine's own refusals come from the
+connect's real step, computed first and applied only if it lets the player in. The Worker closes
+the refused client (Protocol, above), so a barred client can't reset anything:
+`test/unit/reset.test.ts` and `test/integration/reset.test.ts` replay the reviewer's loop (0
+resets, 0 cuts). A reset also reserves `RESET_RESERVE_PER_SOCKET` (3, what each cut player's
+reconnect costs its own bucket, measured) on the offender's bucket for every socket it cuts, so
+its share pays for the reconnects it causes (they are billed to the other players' addresses).
+Staging limits, one address, an 8-player lobby (`reset.test.ts`, router + DO + fuse): back every
+3 s for 10 min, 1 reset, 198 tries refused, its bucket 428 units, the day's total 552; back as
+soon as each bar ends all day, 32 resets, then it is cut off at its share (5.4 h), and the day
+ends at 1,442 of 5,000 (before the fix: 100 resets in 10 min, and the hard fuse tripped). A
+griefer's spare identities already in the house get one reset each per `BAR_MS`, bounded the same
+way.
+
+**A reset mid-round** (review 5): it cuts every socket at once, and the first player back used to
+be "every connected player": if they had locked, the round revealed and everyone else scored 0
+(one address with five spare identities took all 5 rounds). A wake that finds players storage
+has online without a socket now holds the EARLY reveal `RESUME_GRACE_MS` (10 s, partysocket's
+first retry is 1-5 s) for those who hadn't locked; it reveals at once when they are all back and
+locked, at the grace's end if not (the stored `resumeGrace` timer), and the round timer is not
+touched. A deploy mid-round gets the same grace.
 
 **A connect landing on a due timer** (review 4, finding 3): the timer fires before the connect
 (it was due first), and its broadcast is in the new player's `welcome` snapshot, so the shell sends
@@ -290,7 +328,8 @@ allowance.
 
 - **Close latency, local only**: under `wrangler dev`, a close the DO initiates reaches the client
   as a frame in ms but the TCP close trails by ~10 s. On Cloudflare it completes in 90–220 ms
-  (measured on staging). Refusals send an `error` frame first either way.
+  (measured on staging). Refusals send an `error` frame first either way, and are closed by the
+  Worker, not the DO (review 5), so they close in ms locally too.
 - Teams (P5): types and protocol slots exist; the engine answers `teams_unavailable`.
 - Tickets ride in the URL query (spec §6) and are reusable until `exp` (≤ 10 min). Follow-up with P1:
   a `jti` the DO keeps single-use.

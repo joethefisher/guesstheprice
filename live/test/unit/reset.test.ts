@@ -1,0 +1,675 @@
+/**
+ * Review 5 (issue #19, the two MAJORs), on the shell with a fake ctx. The object is evicted after
+ * EVERY event (each runs on a fresh shell that load()s), and ctx.abort() resets it as workerd does
+ * (every socket cut, memory dropped, storage kept). Ported from the reviewer's probes.
+ *
+ *  1. The reset loop. A barred client used to be ACCEPTED, then closed 4029: its 20 late frames
+ *     reset the object again and renewed the bar (6/6 on workerd, a kicked guest 5/5). Now every
+ *     connect-time refusal is decided before ctx.acceptWebSocket, so a refused client never has a
+ *     socket in the object (connectWs: the Worker answers it on its own socket, FakeWs.refuse).
+ *  2. A reset mid-round forfeited the round: the first player back, if locked, was "every connected
+ *     player" and revealed it; everyone else scored 0 (one address with spare identities took all
+ *     5 rounds). Now a wake that finds stored-online players without a socket holds the early
+ *     reveal RESUME_GRACE_MS for them; the round timer still ends the round on time.
+ */
+import { describe, expect, it } from "vitest";
+import { AbortedError, FakeCtx, FakeWs, T0, connectWs, fixtureDealer } from "../helpers";
+import { BAR_MS, LATE_MAX, NEW_HOUSE_RESERVE, OpenHouseShell, RESET_RESERVE_PER_SOCKET, type ShellDeps } from "../../src/shell";
+import { FixedWindowLimiter, ipBucket, ipDailyCap, ipKey, route, type RouterEnv } from "../../src/router";
+import { FuseClient, FuseCounter, NEW_GAME_SHARE, utcDay, type FuseStubNs } from "../../src/fuse";
+import { KillSwitch } from "../../src/killswitch";
+import { refusalResponse, type Refusal } from "../../src/refusal";
+import { signTicket } from "../../src/ticket";
+import { CLOSE, GUESS_GRACE_MS, IDLE_EXPIRE_MS, MAX_PLAYERS, RESUME_GRACE_MS, REVEAL_MS, type ClientMsg } from "../../src/protocol";
+import type { EngineState } from "../../src/engine";
+import type { Player } from "../../src/ticket";
+
+const IPB = { host: "0aaaa", zed: "0bbbb", g1: "0cccc", g2: "0dddd", g3: "0eeee", evil: "0ffff" } as const;
+
+function house(opts: { evict?: boolean } = {}) {
+  const evict = opts.evict ?? true;
+  const ctx = new FakeCtx();
+  const clock = { now: T0 };
+  let n = 0;
+  const units: { at: number; u: number; ipb?: string; reserved?: boolean }[] = [];
+  const deps: ShellDeps = {
+    now: () => clock.now,
+    id: () => `id${++n}`,
+    dealer: fixtureDealer(),
+    persistResults: false,
+    env: "test",
+    count: (u, ipb) => units.push({ at: clock.now, u, ipb }),
+    reserve: (u, ipb) => units.push({ at: clock.now, u, ipb, reserved: true }),
+    ipOver: () => false,
+    hardTripped: async () => false,
+  };
+  let shell: OpenHouseShell | null = null;
+  /** one event as workerd runs it; a reset drops the instance */
+  const event = async (fn: (s: OpenHouseShell) => Promise<void>): Promise<"ok" | "aborted"> => {
+    if (!shell || evict) {
+      shell = new OpenHouseShell(ctx, deps);
+      await shell.load();
+      await shell.settled();
+    }
+    try {
+      await fn(shell);
+      await shell.settled();
+      return "ok";
+    } catch (e) {
+      if (!(e instanceof AbortedError)) throw e;
+      shell = null;
+      return "aborted";
+    }
+  };
+  const player = (pk: string, name: string, host = false): Player => ({ code: "K7Q4XM", pk, name, si: pk.startsWith("u:"), host });
+  /** the edge answers every live socket's heartbeat */
+  const beat = () => {
+    for (const s of ctx.sockets) if (!s.closedWith) s.hb = clock.now;
+  };
+  const h = {
+    ctx,
+    clock,
+    units,
+    event,
+    async join(pk: string, name: string, o: { host?: boolean; ipb?: string; acceptNew?: boolean } = {}): Promise<FakeWs> {
+      const ws = new FakeWs();
+      await event(async (s) => void (await connectWs(s, ws, player(pk, name, o.host), o.acceptNew ?? true, o.ipb)));
+      return ws;
+    },
+    /** a frame from the client: delivered only while workerd has a socket for it */
+    async send(ws: FakeWs, m: ClientMsg | string): Promise<"ok" | "aborted" | "not delivered"> {
+      if (ws.gone) return "not delivered";
+      return event((s) => s.message(ws, typeof m === "string" ? m : JSON.stringify(m)));
+    },
+    async advance(ms: number) {
+      const until = clock.now + ms;
+      for (let i = 0; i < 1000; i++) {
+        const at = ctx.storage.alarm;
+        if (at === null || at > until) break;
+        clock.now = Math.max(clock.now, at);
+        beat();
+        ctx.storage.alarm = null;
+        await event((s) => s.alarm());
+      }
+      clock.now = until;
+      beat();
+    },
+    stored: () => ctx.storage.map.get("state") as EngineState | undefined,
+    reservedOn: (ipb: string, from = 0) => units.slice(from).filter((x) => x.reserved && x.ipb === ipb).reduce((t, x) => t + x.u, 0),
+  };
+  return h;
+}
+type H = ReturnType<typeof house>;
+
+/** flood until the shell closes it 4029 (burst 10) */
+async function flood(h: H, z: FakeWs) {
+  let i = 0;
+  while (!z.closedWith && i < 50) await h.send(z, { type: "ping", t: i++ });
+}
+/** frames after a close, until the socket is cut or `max` sent */
+async function late(h: H, z: FakeWs, max = LATE_MAX + 5) {
+  let res = "ok";
+  let sent = 0;
+  while (res === "ok" && sent < max) res = await h.send(z, { type: "ping", t: sent++ });
+  return { res, sent };
+}
+/** the first reset: a real player floods to its 4029, then keeps sending */
+async function reset(h: H, z: FakeWs) {
+  await flood(h, z);
+  expect(z.closedWith).toMatchObject({ code: CLOSE.rateLimited });
+  const r = await late(h, z);
+  expect(r.res).toBe("aborted");
+}
+
+describe("review 5, MAJOR 1: every connect-time refusal is decided before the socket is accepted", () => {
+  /** one refusal: returned, never accepted (not listed, can't send), nothing written, nobody told */
+  async function expectRefusedBeforeAccept(h: H, join: () => Promise<FakeWs>, code: number, frames: string[]) {
+    const listed = h.ctx.sockets.length;
+    const rows = h.ctx.storage.rowsWritten;
+    const others = h.ctx.sockets.map((s) => s.sent.length);
+    const ws = await join();
+    expect(ws.refused, "refused").toMatchObject({ code });
+    expect(ws.msgs().map((m) => (m.type === "error" ? `error ${m.code}` : m.type))).toEqual(frames);
+    expect(h.ctx.sockets).toHaveLength(listed); // never accepted
+    expect(h.ctx.sockets).not.toContain(ws);
+    expect(h.ctx.storage.rowsWritten).toBe(rows); // nothing written
+    expect(h.ctx.sockets.map((s) => s.sent.length)).toEqual(others); // nobody else heard of it
+    for (let i = 0; i < LATE_MAX + 5; i++) expect(await h.send(ws, { type: "ping", t: i })).toBe("not delivered");
+    expect(h.ctx.aborts).toHaveLength(0);
+    return ws;
+  }
+
+  it("taking a break: storage this build can't read, or an unknown code while new open houses are off", async () => {
+    const h = house();
+    h.ctx.storage.map.set("state", { v: 999, code: "K7Q4XM" });
+    await expectRefusedBeforeAccept(h, () => h.join("u:host", "Avery", { host: true }), CLOSE.break, ["error break"]);
+    const h2 = house();
+    await expectRefusedBeforeAccept(h2, () => h2.join("u:host", "Avery", { host: true, acceptNew: false }), CLOSE.break, ["error break"]);
+    expect(h2.stored()).toBeUndefined();
+  });
+
+  it("kicked (banned for the open house's life), full (the 13th), ended (tombstone), and ended by a due expiry the alarm hasn't run yet", async () => {
+    const h = house();
+    const a = await h.join("u:host", "Avery", { host: true, ipb: IPB.host });
+    const g = await h.join("a:guest", "Blake", { ipb: IPB.g1 });
+    await h.send(a, { type: "kick", playerId: g.last("welcome")!.you });
+    g.drop(1000);
+    await expectRefusedBeforeAccept(h, () => h.join("a:guest", "Blake", { ipb: IPB.g1 }), CLOSE.kicked, ["kicked"]);
+    for (let i = 1; i < MAX_PLAYERS; i++) await h.join(`a:p${i}`, `P${i}`, { ipb: IPB.g2 });
+    expect(h.stored()!.players).toHaveLength(MAX_PLAYERS);
+    await expectRefusedBeforeAccept(h, () => h.join("a:thirteen", "Thirteen", { ipb: IPB.g3 }), CLOSE.full, ["error full"]);
+
+    // everyone leaves; 2 h later the idle expiry is due but its alarm hasn't run when a connect
+    // lands on the LIVE instance (a fresh one fires due timers in load()): the connect's step ends
+    // the open house; refused, and that step is not applied (nothing written: the alarm does it)
+    const e = house({ evict: false });
+    const solo = await e.join("u:host", "Avery", { host: true, ipb: IPB.host });
+    solo.drop(1000);
+    await e.event((s) => s.close(solo));
+    e.clock.now += IDLE_EXPIRE_MS + 1_000;
+    expect(e.ctx.storage.alarm).toBeLessThanOrEqual(e.clock.now);
+    await expectRefusedBeforeAccept(e, () => e.join("a:late", "Late", { ipb: IPB.g1 }), CLOSE.gone, ["error expired"]);
+    expect(e.stored()!.expired).toBe(false);
+    // the alarm (still set) ends it; the tombstone refuses the same way
+    await e.advance(0);
+    expect(e.stored()!.expired).toBe(true);
+    await expectRefusedBeforeAccept(e, () => e.join("u:host", "Avery", { host: true, ipb: IPB.host }), CLOSE.gone, ["error expired"]);
+  });
+
+  it("review 5 loop (probe A1): the barred key back 12 times from the same address, LATE_MAX+5 frames each: no reset after the first, nobody cut, the bar not renewed", async () => {
+    const h = house();
+    const a = await h.join("u:host", "Avery", { host: true, ipb: IPB.host });
+    const b = await h.join("a:blake", "Blake", { ipb: IPB.g1 });
+    const z = await h.join("a:zed", "Zed", { ipb: IPB.zed });
+    await reset(h, z);
+    expect(h.ctx.aborts).toHaveLength(1);
+    expect([a.gone, b.gone]).toEqual([true, true]); // the first reset cut them
+    const barUntil = h.stored()!.shell!.bar!["k:a:zed"];
+    expect(barUntil).toBe(h.clock.now + BAR_MS);
+    // the honest players come back (partysocket), 2 s after the cut
+    h.clock.now += 2_000;
+    const a2 = await h.join("u:host", "Avery", { host: true, ipb: IPB.host });
+    const b2 = await h.join("a:blake", "Blake", { ipb: IPB.g1 });
+    expect([a2.refused, b2.refused]).toEqual([null, null]);
+    const heard = [a2.sent.length, b2.sent.length];
+    const rows: string[] = [];
+    for (let i = 0; i < 12; i++) {
+      h.clock.now += 2_000;
+      // the same key from the same address, then a fresh key from it: both refused before accept
+      for (const [pk, name] of [["a:zed", "Zed"], [`a:zed-new-${i}`, `Zed${i}`]] as const) {
+        const zb = await h.join(pk, name, { ipb: IPB.zed });
+        expect(zb.refused).toMatchObject({ code: CLOSE.rateLimited, reason: "rate limited" });
+        const r = await late(h, zb);
+        expect(r).toEqual({ res: "not delivered", sent: 1 });
+        rows.push(`${pk}: ${zb.refused!.code} ${r.res}`);
+      }
+    }
+    console.log(`[reset] probe A1, 12 cycles × (same key, new key): aborts=${h.ctx.aborts.length}; host cut=${a2.gone}, guest cut=${b2.gone}; ${[...new Set(rows.map((r) => r.split(": ")[1]))]}`);
+    expect(h.ctx.aborts).toHaveLength(1);
+    expect([a2.gone, b2.gone, a2.closedWith, b2.closedWith]).toEqual([false, false, null, null]);
+    expect([a2.sent.length, b2.sent.length]).toEqual(heard); // not even a players frame
+    expect(h.stored()!.shell!.bar!["k:a:zed"]).toBe(barUntil); // never renewed
+    // the household behind Zed's address still gets back in; Zed itself after BAR_MS
+    h.clock.now = barUntil + 1;
+    const z2 = await h.join("a:zed", "Zed", { ipb: IPB.zed });
+    expect(z2.refused).toBeNull();
+    expect(z2.last("welcome")).toBeDefined();
+  });
+
+  it("probe A3: a kicked guest that ignores its close resets the house once; every return is refused before accept (barred, then kicked)", async () => {
+    const h = house();
+    const a = await h.join("u:host", "Avery", { host: true, ipb: IPB.host });
+    const z = await h.join("a:zed", "Zed", { ipb: IPB.zed });
+    h.clock.now += 1_000;
+    await h.send(a, { type: "kick", playerId: z.last("welcome")!.you });
+    expect(z.closedWith).toMatchObject({ code: CLOSE.kicked });
+    expect((await late(h, z)).res).toBe("aborted");
+    const codes: number[] = [];
+    let host = a;
+    for (let i = 0; i < 5; i++) {
+      h.clock.now += i === 3 ? BAR_MS : 2_000; // the 4th try is after the bar
+      if (host.gone) host = await h.join("u:host", "Avery", { host: true, ipb: IPB.host });
+      const zb = await h.join("a:zed", "Zed", { ipb: IPB.zed });
+      codes.push(zb.refused!.code);
+      expect((await late(h, zb)).res).toBe("not delivered");
+      expect(host.gone).toBe(false);
+    }
+    console.log(`[reset] probe A3: kicked zombie: aborts=${h.ctx.aborts.length}; its returns: ${codes.join(",")}`);
+    expect(h.ctx.aborts).toHaveLength(1);
+    expect(codes).toEqual([CLOSE.rateLimited, CLOSE.rateLimited, CLOSE.rateLimited, CLOSE.kicked, CLOSE.kicked]);
+  });
+
+  it("a reset reserves the other players' reconnects on the offender's bucket (RESET_RESERVE_PER_SOCKET each), on nobody else's", async () => {
+    const h = house();
+    const honest = [await h.join("u:host", "Avery", { host: true, ipb: IPB.host })];
+    for (let i = 1; i < 8; i++) honest.push(await h.join(`a:g${i}`, `G${i}`, { ipb: IPB.g1 }));
+    const z = await h.join("a:zed", "Zed", { ipb: IPB.zed });
+    const from = h.units.length;
+    await reset(h, z);
+    expect(honest.every((w) => w.gone)).toBe(true);
+    expect(h.reservedOn(IPB.zed, from)).toBe(RESET_RESERVE_PER_SOCKET * 8);
+    expect(h.reservedOn(IPB.host, from) + h.reservedOn(IPB.g1, from)).toBe(0);
+  });
+});
+
+/** host + Blake + Casey + Zed; a 45 s round 1 is open; Blake locks 3 s in */
+async function midRound(h: H, settings: Record<string, unknown> = {}) {
+  const a = await h.join("u:host", "Avery", { host: true, ipb: IPB.host });
+  const b = await h.join("a:blake", "Blake", { ipb: IPB.g1 });
+  const c = await h.join("a:casey", "Casey", { ipb: IPB.g2 });
+  const z = await h.join("a:zed", "Zed", { ipb: IPB.zed });
+  h.clock.now += 1_000;
+  if (Object.keys(settings).length) await h.send(a, { type: "set_settings", settings } as ClientMsg);
+  await h.send(a, { type: "start" });
+  await h.advance(4_000);
+  expect(h.stored()!.phase).toBe("round");
+  h.clock.now += 3_000;
+  await h.send(b, { type: "guess", n: 1, value: 400_000 });
+  expect(h.stored()!.phase).toBe("round");
+  return { a, b, c, z, ids: { a: a.last("welcome")!.you, b: b.last("welcome")!.you, c: c.last("welcome")!.you, z: z.last("welcome")!.you } };
+}
+const results = (h: H) => Object.fromEntries((h.stored()!.game!.rounds[0].results ?? []).map((r) => [r.playerId, r.guess]));
+
+describe("review 5, MAJOR 2: a reset mid-round no longer forfeits it", () => {
+  it("probe A4: reset with ~38 s left; the locked player back first doesn't reveal; the others are back 1 s later and their guesses count", async () => {
+    const h = house();
+    const { z, ids } = await midRound(h);
+    await reset(h, z);
+    const endsAt = h.stored()!.game!.rounds[0].endsAt!;
+    h.clock.now += 1_000;
+    const wake = h.clock.now;
+    const b2 = await h.join("a:blake", "Blake", { ipb: IPB.g1 });
+    const left = (endsAt - h.clock.now) / 1000;
+    expect(h.stored()!.phase).toBe("round"); // was: reveal, everyone else 0
+    expect(b2.last("welcome")!.snapshot.round!.myGuess).toBe(400_000);
+    expect(h.stored()!.timers.resumeGrace).toBe(wake + RESUME_GRACE_MS);
+    // waited for: the two the reset cut who hadn't locked (Zed's own drop was stored at its 4029)
+    expect(h.stored()!.game!.rounds[0].waitFor).toEqual([ids.a, ids.c]);
+    h.clock.now += 1_000;
+    const a2 = await h.join("u:host", "Avery", { host: true, ipb: IPB.host });
+    const c2 = await h.join("a:casey", "Casey", { ipb: IPB.g2 });
+    expect([a2.last("welcome")!.snapshot.phase, c2.last("welcome")!.snapshot.phase]).toEqual(["round", "round"]);
+    h.clock.now += 1_000;
+    await h.send(a2, { type: "guess", n: 1, value: 500_000 });
+    expect(h.stored()!.phase).toBe("round");
+    await h.send(c2, { type: "guess", n: 1, value: 600_000 });
+    // every connected player has locked and nobody waited for is still away: revealed at once
+    expect(h.stored()!.phase).toBe("reveal");
+    expect(h.stored()!.game!.rounds[0].revealedAt).toBe(h.clock.now);
+    console.log(`[reset] probe A4: reset with ${left.toFixed(0)} s left; the locked player back alone: round held; revealed when the others locked; guesses ${JSON.stringify(Object.values(results(h)))}`);
+    expect(results(h)).toEqual({ [ids.a]: 500_000, [ids.b]: 400_000, [ids.c]: 600_000, [ids.z]: null });
+  });
+
+  it("nobody else comes back: the round reveals at the grace's end (one alarm), not at endsAt", async () => {
+    const h = house();
+    const { z, ids } = await midRound(h);
+    await reset(h, z);
+    h.clock.now += 1_000;
+    const wake = h.clock.now;
+    await h.join("a:blake", "Blake", { ipb: IPB.g1 });
+    expect(h.ctx.storage.alarm).toBe(wake + RESUME_GRACE_MS);
+    await h.advance(RESUME_GRACE_MS - 1);
+    expect(h.stored()!.phase).toBe("round");
+    await h.advance(1);
+    expect(h.stored()!.phase).toBe("reveal");
+    expect(h.stored()!.timers.resumeGrace).toBeUndefined();
+    expect(h.stored()!.game!.rounds[0].waitFor).toBeUndefined();
+    expect(results(h)[ids.b]).toBe(400_000);
+  });
+
+  it("everyone waited for is back and locked: the reveal is at once, not at the grace's end", async () => {
+    const h = house();
+    const { ids } = await midRound(h);
+    // here the one who resets is a fifth player (joined mid-round: plays from round 2)
+    const y = await h.join("a:yan", "Yan", { ipb: IPB.g3 });
+    await reset(h, y);
+    h.clock.now += 1_000;
+    await h.join("a:blake", "Blake", { ipb: IPB.g1 });
+    expect(h.stored()!.game!.rounds[0].waitFor).toEqual([ids.a, ids.c, ids.z]);
+    const others = [await h.join("u:host", "Avery", { host: true, ipb: IPB.host }), await h.join("a:casey", "Casey", { ipb: IPB.g2 }), await h.join("a:zed", "Zed", { ipb: IPB.zed })];
+    h.clock.now += 500;
+    for (const [i, w] of others.entries()) await h.send(w, { type: "guess", n: 1, value: 300_000 + i });
+    expect(h.stored()!.phase).toBe("reveal");
+    expect(h.stored()!.game!.rounds[0].revealedAt).toBe(h.clock.now);
+    expect(h.stored()!.timers.resumeGrace).toBeUndefined();
+  });
+
+  it("the round timer still bounds it: a reset with 4 s left reveals at endsAt + grace, inside the resume grace", async () => {
+    const h = house();
+    const { z } = await midRound(h);
+    const endsAt = h.stored()!.game!.rounds[0].endsAt!;
+    h.clock.now = endsAt - 5_000;
+    await reset(h, z);
+    h.clock.now += 1_000;
+    await h.join("a:blake", "Blake", { ipb: IPB.g1 });
+    expect(h.stored()!.timers.resumeGrace).toBeGreaterThan(endsAt + GUESS_GRACE_MS);
+    await h.advance(endsAt + GUESS_GRACE_MS + 1 - h.clock.now);
+    expect(h.stored()!.phase).toBe("reveal");
+    expect(h.stored()!.game!.rounds[0].revealedAt).toBe(endsAt + GUESS_GRACE_MS + 1);
+    expect(h.stored()!.timers.resumeGrace).toBeUndefined();
+  });
+
+  it("an untimed round: held for the grace, then revealed early; the host's reveal_now still works inside it", async () => {
+    for (const hostReveals of [false, true]) {
+      const h = house();
+      const { z } = await midRound(h, { timerSec: null });
+      expect(h.stored()!.game!.rounds[0].endsAt).toBeNull();
+      await reset(h, z);
+      h.clock.now += 1_000;
+      const wake = h.clock.now;
+      await h.join("a:blake", "Blake", { ipb: IPB.g1 });
+      expect(h.stored()!.phase).toBe("round");
+      if (hostReveals) {
+        h.clock.now += 2_000;
+        const a2 = await h.join("u:host", "Avery", { host: true, ipb: IPB.host });
+        await h.send(a2, { type: "reveal_now" });
+        expect(h.stored()!.phase).toBe("reveal");
+        expect(h.stored()!.game!.rounds[0].revealedAt).toBe(wake + 2_000);
+      } else {
+        await h.advance(RESUME_GRACE_MS);
+        expect(h.stored()!.phase).toBe("reveal");
+        expect(h.stored()!.game!.rounds[0].revealedAt).toBe(wake + RESUME_GRACE_MS);
+      }
+    }
+  });
+
+  it("a deploy mid-round (every socket gone, no close events) gets the same grace", async () => {
+    const h = house();
+    const { ids } = await midRound(h);
+    h.ctx.restart();
+    h.clock.now += 1_500;
+    await h.join("a:blake", "Blake", { ipb: IPB.g1 });
+    expect(h.stored()!.phase).toBe("round");
+    const a2 = await h.join("u:host", "Avery", { host: true, ipb: IPB.host });
+    await h.send(a2, { type: "guess", n: 1, value: 450_000 });
+    expect(results(h)).toEqual({});
+    await h.advance(RESUME_GRACE_MS);
+    expect(results(h)).toEqual({ [ids.a]: 450_000, [ids.b]: 400_000, [ids.c]: null, [ids.z]: null });
+  });
+
+  it("probe A6: a cheater with 5 spare identities on one address resets every round; the honest players' guesses count in all 5", async () => {
+    const h = house();
+    const honest = [["u:host", "Host", IPB.host], ["a:b", "Blake", IPB.g1], ["a:c", "Casey", IPB.g2]] as const;
+    let hs: FakeWs[] = [];
+    for (const [pk, name, ipb] of honest) hs.push(await h.join(pk, name, { host: pk === "u:host", ipb }));
+    let cheat = await h.join("a:cheat", "Cheater", { ipb: IPB.evil });
+    const zs: FakeWs[] = [];
+    for (let i = 0; i < 5; i++) zs.push(await h.join(`a:z${i}`, `Z${i}`, { ipb: IPB.evil }));
+    const ids = { cheat: cheat.last("welcome")!.you, honest: hs.map((w) => w.last("welcome")!.you) };
+    h.clock.now += 1_000;
+    await h.send(hs[0], { type: "start" });
+    await h.advance(4_000);
+    const log: string[] = [];
+    const from = h.units.length;
+    for (let round = 1; round <= 5; round++) {
+      expect(h.stored()!.game!.n).toBe(round);
+      const endsAt = h.stored()!.game!.rounds[round - 1].endsAt!;
+      h.clock.now += 2_000;
+      await h.send(cheat, { type: "guess", n: round, value: 500_000 });
+      // the sacrificial identity: flood → 4029, LATE_MAX frames → reset
+      await reset(h, zs[round - 1]);
+      // the cheater's script is back at once; the honest players 2 s later, and they guess
+      h.clock.now += 200;
+      cheat = await h.join("a:cheat", "Cheater", { ipb: IPB.evil });
+      const phase = h.stored()!.phase;
+      const left = ((endsAt - h.clock.now) / 1000).toFixed(0);
+      h.clock.now += 2_000;
+      hs = [];
+      for (const [pk, name, ipb] of honest) hs.push(await h.join(pk, name, { host: pk === "u:host", ipb }));
+      // the remaining sacrificial identities were cut too: already players, they get back in
+      for (let i = round; i < 5; i++) zs[i] = await h.join(`a:z${i}`, `Z${i}`, { ipb: IPB.evil });
+      h.clock.now += 1_000;
+      for (const [i, w] of hs.entries()) expect(await h.send(w, { type: "guess", n: round, value: 350_000 + 50_000 * i })).toBe("ok");
+      log.push(`r${round}: phase ${phase} with ${left} s left when the cheater was back alone`);
+      expect(phase).toBe("round");
+      // rounds 1-4 run to the timer (the spare identities back in don't guess); in round 5 nobody
+      // is left unlocked, so it reveals as soon as the honest players lock
+      if (h.stored()!.phase === "round") await h.advance(endsAt + GUESS_GRACE_MS + 1 - h.clock.now);
+      const res = h.stored()!.game!.rounds[round - 1].results!;
+      expect(ids.honest.map((id) => res.find((x) => x.playerId === id)?.guess)).toEqual([350_000, 400_000, 450_000]);
+      await h.advance(REVEAL_MS + 1_000);
+    }
+    const st = h.stored()!;
+    const total = (id: string) => st.game!.rounds.reduce((t, r) => t + (r.results?.find((x) => x.playerId === id)?.score ?? 0), 0);
+    for (const l of log) console.log(`[reset] probe A6 ${l}`);
+    console.log(`[reset] probe A6: ${st.phase}; aborts=${h.ctx.aborts.length}; totals cheater ${total(ids.cheat)}, honest ${ids.honest.map(total).join("/")}; reserved on the address ${h.reservedOn(IPB.evil, from)} units`);
+    expect(h.ctx.aborts).toHaveLength(5);
+    expect(st.phase).toBe("final");
+    // every round counted every honest guess: nothing was forfeited
+    for (const r of st.game!.rounds) expect(r.results!.filter((x) => ids.honest.includes(x.playerId) && x.guess !== null)).toHaveLength(3);
+  });
+});
+
+// ---------------------------------------------------------------- the whole path: router → DO → fuse
+
+const SECRET = "reset-test-secret";
+const DAY = Date.UTC(2026, 10, 29, 0, 0, 0);
+const BUDGET = 5_000; // staging (wrangler.toml)
+const ORIGIN = "https://pricetag-9gjyeu5sn-foralice.vercel.app";
+
+/**
+ * Review 5 probe B's world, staging config: the router (rate limiters, ticket, fuse batch, per-IP
+ * share) → OpenHouseServer as index.ts runs it (a refusal = refusalResponse, the router closes the
+ * client's socket itself) on a FakeCtx that ctx.abort() resets → the fuse object (FuseCounter).
+ */
+function world() {
+  const clock = { now: DAY };
+  const store = new Map<string, unknown>();
+  const counter = new FuseCounter({ get: async <T,>(k: string) => store.get(k) as T | undefined, put: async (k, v) => void store.set(k, v) });
+  const ns: FuseStubNs = { idFromName: () => "global", get: () => ({ fetch: (r) => counter.fetch(r, clock.now) }) };
+  const houses = new Map<string, { ctx: FakeCtx; shell: OpenHouseShell | null }>();
+  const env: RouterEnv = {
+    OPEN_HOUSE: { idFromName: (n) => n, get: (id) => ({ fetch: (req) => doFetch(id as string, req) }) },
+    FUSE: ns,
+    BUILD: "staging",
+    ALLOWED_ORIGINS: "https://pricetag-*-foralice.vercel.app",
+    OPEN_HOUSE_TOKEN_SECRET: SECRET,
+    ACCEPT_NEW_GAMES: "1",
+    FUSE_DAILY_BUDGET: String(BUDGET),
+    RL_REQ_PER_MIN: "60",
+    RL_JOIN_PER_MIN: "30",
+    RL_SOCKET_GLOBAL_PER_MIN: "600",
+  };
+  const cap = ipDailyCap(env);
+  const doFuse = new FuseClient(10, 5_000); // index.ts doFuse
+  const flushes: Promise<unknown>[] = [];
+  let ids = 0;
+  let aborts = 0;
+  const mk = (ctx: FakeCtx) =>
+    new OpenHouseShell(ctx, {
+      now: () => clock.now,
+      id: () => `id${++ids}`,
+      dealer: fixtureDealer(),
+      persistResults: false,
+      env: "staging",
+      count: (n, ipb) => {
+        doFuse.count(n, ipb);
+        flushes.push(doFuse.tripped(ns, BUDGET, clock.now, 1, cap));
+      },
+      reserve: (n, ipb) => doFuse.reserve(n, ipb),
+      hardTripped: () => doFuse.tripped(ns, BUDGET, clock.now, 1, cap),
+      ipOver: (ipb) => doFuse.ipOver(ipb, cap, clock.now),
+      flushFuse: () => doFuse.tripped(ns, BUDGET, clock.now, 1, cap, true).then(() => undefined),
+    });
+  /** one event as workerd runs it; a reset drops the instance */
+  const ev = async (code: string, fn: (s: OpenHouseShell) => Promise<void>): Promise<"ok" | "aborted"> => {
+    let l = houses.get(code);
+    if (!l) houses.set(code, (l = { ctx: new FakeCtx(), shell: null }));
+    if (!l.shell) {
+      l.shell = mk(l.ctx);
+      await l.shell.load();
+      await l.shell.settled();
+    }
+    try {
+      await fn(l.shell);
+      await l.shell.settled();
+      return "ok";
+    } catch (e) {
+      if (!(e instanceof AbortedError)) throw e;
+      l.shell = null;
+      aborts++;
+      return "aborted";
+    } finally {
+      await Promise.all(flushes.splice(0));
+    }
+  };
+  const sockets: FakeWs[] = [];
+  /** OpenHouseServer.fetch (index.ts) */
+  async function doFetch(code: string, req: Request): Promise<Response> {
+    const ws = new FakeWs();
+    let refused: Refusal | null = null;
+    await ev(code, async (s) => {
+      refused = await s.connect(ws, JSON.parse(req.headers.get("x-oh-player")!) as Player, req.headers.get("x-oh-accept-new") === "1", req.headers.get("x-oh-ipb") ?? undefined);
+    });
+    if (refused) return refusalResponse(refused);
+    sockets.push(ws);
+    return new Response(null, { status: 200, headers: { "x-ws": String(sockets.length - 1) } });
+  }
+  const routerFuse = new FuseClient();
+  const deps = {
+    now: () => clock.now,
+    refuseWs: (code: number, reason: string) => new Response(null, { status: 299, headers: { "x-close": String(code), "x-reason": reason } }),
+    fuse: routerFuse,
+    kill: new KillSwitch(),
+    limiter: new FixedWindowLimiter(),
+  };
+  /** one upgrade through the router: the socket if the object accepted it, else who refused it */
+  const open = async (code: string, pk: string, name: string, ip: string, host = false) => {
+    const now = Math.floor(clock.now / 1000);
+    const token = await signTicket({ v: 1, code, pk, name, si: pk.startsWith("u:"), host: host || undefined, iat: now, exp: now + 600 }, SECRET);
+    const r = await route(new Request(`https://gtp-live-staging.kai-lab.workers.dev/parties/open-house/${code}?token=${encodeURIComponent(token)}`, { headers: { upgrade: "websocket", origin: ORIGIN, "cf-connecting-ip": ip } }), env, deps);
+    await Promise.all(flushes.splice(0));
+    const i = r.headers.get("x-ws");
+    return { ws: i === null ? null : sockets[Number(i)], refused: r.headers.get("x-close") ? `${r.headers.get("x-close")} ${r.headers.get("x-reason")}` : null };
+  };
+  const send = async (code: string, ws: FakeWs, m: unknown) => (ws.gone ? "not delivered" : ev(code, (s) => s.message(ws, JSON.stringify(m))));
+  /** move the clock; fire alarms when due; the edge answers live sockets' heartbeats */
+  const tick = async (ms: number, alive: () => FakeWs[]) => {
+    const until = clock.now + ms;
+    for (let i = 0; i < 1000; i++) {
+      let next: { at: number; code: string; ctx: FakeCtx } | null = null;
+      for (const [code, l] of houses) {
+        const at = l.ctx.storage.alarm;
+        if (at !== null && at <= until && (!next || at < next.at)) next = { at, code, ctx: l.ctx };
+      }
+      if (!next) break;
+      clock.now = Math.max(clock.now, next.at);
+      for (const w of alive()) w.hb = clock.now;
+      next.ctx.storage.alarm = null;
+      await ev(next.code, (s) => s.alarm());
+    }
+    clock.now = until;
+    for (const w of alive()) w.hb = clock.now;
+  };
+  /** every batch flushed, then the fuse row: the day's total and one address's bucket */
+  const flushAll = async () => {
+    await doFuse.tripped(ns, BUDGET, clock.now, 1, cap, true);
+    await routerFuse.tripped(ns, BUDGET, clock.now, 1, cap, true);
+  };
+  const fuseTotal = async () => (await flushAll(), counter.add(0, clock.now));
+  const ipUnits = async (ip: string) => {
+    await flushAll();
+    const row = store.get("count") as { ip?: Record<string, number> } | undefined;
+    return row?.ip?.[await ipBucket(SECRET, utcDay(clock.now), ipKey(ip))] ?? 0;
+  };
+  return { clock, open, send, tick, fuseTotal, ipUnits, get aborts() {
+    return aborts;
+  } };
+}
+
+/**
+ * One attacker address with one ticket key in an 8-player lobby (each honest player on its own
+ * address, back `delay` ms after its socket is cut, as partysocket). The attacker resets the house
+ * once (flood → 4029, LATE_MAX frames), then tries again every `every` ms: when the object
+ * accepts it (its bar over), it resets again.
+ */
+async function attack(o: { minutes: number; every: number; delay?: number; N?: number }) {
+  const N = o.N ?? 8;
+  const delay = o.delay ?? 3_000;
+  const w = world();
+  const CODE = "K7Q4XM";
+  const t0 = w.clock.now;
+  const honest = Array.from({ length: N }, (_, i) => ({ pk: i === 0 ? "u:host" : `a:guest${i}`, name: `P${i}`, ip: `203.0.113.${i + 1}`, ws: null as FakeWs | null, joins: 0, refused: [] as string[] }));
+  const alive = () => honest.map((h) => h.ws).filter((x): x is FakeWs => !!x && !x.gone && !x.closedWith);
+  const bring = async () => {
+    for (const h of honest) {
+      if (h.ws && !h.ws.gone && !h.ws.closedWith) continue;
+      const r = await w.open(CODE, h.pk, h.name, h.ip, h.pk === "u:host");
+      if (r.ws && !r.ws.closedWith) {
+        h.ws = r.ws;
+        h.joins++;
+      } else {
+        h.ws = null;
+        h.refused.push(r.refused ?? `${r.ws?.closedWith?.code}`);
+      }
+    }
+  };
+  await bring();
+  const Z = { pk: "a:zed", ip: "198.51.100.7" };
+  const refusals = new Map<string, number>();
+  let resets = 0;
+  let accepted = 0;
+  let firstEdge: number | null = null;
+  const end = t0 + o.minutes * 60_000;
+  while (w.clock.now < end) {
+    const r = await w.open(CODE, Z.pk, "Zed", Z.ip);
+    if (r.ws) {
+      accepted++;
+      for (let i = 0; i < 12 && !r.ws.closedWith; i++) await w.send(CODE, r.ws, { type: "ping", t: i });
+      let res: string = "ok";
+      for (let i = 0; i < LATE_MAX && res === "ok"; i++) res = await w.send(CODE, r.ws, { type: "ping", t: i });
+      if (res === "aborted") resets++;
+      await w.tick(delay, alive);
+      await bring();
+    } else {
+      refusals.set(r.refused!, (refusals.get(r.refused!) ?? 0) + 1);
+      if (firstEdge === null && r.refused === "4029 daily limit") firstEdge = w.clock.now;
+    }
+    await w.tick(Math.max(0, Math.min(o.every, end - w.clock.now)), alive);
+    await bring();
+  }
+  const honestUnits = await Promise.all(honest.map((h) => w.ipUnits(h.ip)));
+  return {
+    minutes: o.minutes,
+    N,
+    resets: w.aborts,
+    attackerAccepted: accepted,
+    attackerRefused: Object.fromEntries(refusals),
+    attackerCutOffAtMin: firstEdge === null ? null : +((firstEdge - t0) / 60_000).toFixed(1),
+    attackerUnits: Math.round(await w.ipUnits(Z.ip)),
+    honestUnits: honestUnits.map((u) => Math.round(u)),
+    honestCuts: honest.map((h) => h.joins - 1),
+    honestRefused: [...new Set(honest.flatMap((h) => h.refused))].slice(0, 5),
+    fuseTotal: await w.fuseTotal(),
+    resetsRecorded: resets,
+  };
+}
+
+describe("review 5, MAJOR 1 through router + DO + fuse (staging limits): what one address costs everyone", () => {
+  it("10 min, an 8-player house, the barred attacker back every 3 s: 1 reset (was 154 resets, hard fuse at 7.7 min)", async () => {
+    const r = await attack({ minutes: 10, every: 3_000 });
+    console.log(`[reset] router+fuse 10 min: ${JSON.stringify(r)}`);
+    expect(r.resets).toBe(1);
+    expect(r.honestCuts).toEqual(Array(8).fill(1)); // the first reset only
+    expect(r.honestRefused).toEqual([]);
+    // every try while barred was refused by the object before it accepted anything
+    expect(Object.keys(r.attackerRefused).every((k) => k.startsWith("4029"))).toBe(true);
+    expect(r.fuseTotal).toBeLessThan(BUDGET * 0.2);
+    // a guest's join and each reconnect cost its own bucket RESET_RESERVE_PER_SOCKET: what a reset
+    // reserves on the attacker for it (the host's also carries the house's alarms and wakes)
+    r.honestUnits.slice(1).forEach((u, i) => expect(u).toBe((1 + r.honestCuts[i + 1]) * RESET_RESERVE_PER_SOCKET));
+    expect(r.honestUnits[0]).toBeLessThan(NEW_HOUSE_RESERVE + 4 * RESET_RESERVE_PER_SOCKET);
+  }, 120_000);
+
+  it("24 h, the attacker back as soon as each bar ends: resets stop at its daily share, the fuse is nowhere near tripping", async () => {
+    const r = await attack({ minutes: 24 * 60 - 5, every: BAR_MS + 1_000 });
+    console.log(`[reset] router+fuse 24 h, patient attacker: ${JSON.stringify(r)}`);
+    // the reserve puts the others' reconnects on the attacker's bucket: its share runs out first
+    expect(r.attackerCutOffAtMin).not.toBeNull();
+    expect(r.attackerUnits).toBeLessThanOrEqual(ipDailyCap({ FUSE_DAILY_BUDGET: String(BUDGET) }) + 40);
+    expect(r.honestRefused).toEqual([]);
+    expect(r.honestCuts).toEqual(Array(8).fill(r.resets)); // nothing but the resets cut them
+    r.honestUnits.slice(1).forEach((u, i) => expect(u).toBe((1 + r.honestCuts[i + 1]) * RESET_RESERVE_PER_SOCKET));
+    expect(r.fuseTotal).toBeLessThan(BUDGET * NEW_GAME_SHARE * 0.5);
+  }, 300_000);
+});

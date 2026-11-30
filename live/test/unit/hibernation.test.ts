@@ -16,7 +16,7 @@
  * `emptySince`. Its three repros are in "review 3" below.
  */
 import { describe, expect, it } from "vitest";
-import { FakeCtx, FakeWs, T0, fixtureDealer } from "../helpers";
+import { FakeCtx, FakeWs, T0, connectWs, fixtureDealer } from "../helpers";
 import { OpenHouseShell, type ShellDeps } from "../../src/shell";
 import { COUNTDOWN_MS, DEAL_DEADLINE_MS, HOST_OFFLINE_MS, IDLE_EXPIRE_MS, LOBBY_OFFLINE_MS, MAX_AGE_MS, type ClientMsg, type ServerMsg } from "../../src/protocol";
 import type { EngineState } from "../../src/engine";
@@ -74,7 +74,7 @@ function hib(opts: { dealer?: Dealer } = {}) {
     event,
     async join(pk: string, name: string, host = false): Promise<Ws> {
       const ws = new Ws();
-      await event((s) => s.connect(ws, player(pk, name, host), true));
+      await event(async (s) => void (await connectWs(s, ws, player(pk, name, host), true)));
       return ws;
     },
     send: (ws: Ws, m: ClientMsg, settle = true) => event((s) => s.message(ws, JSON.stringify(m)), settle),

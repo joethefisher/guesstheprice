@@ -196,15 +196,15 @@ export class FuseClient {
 
   /**
    * True when today's count has reached `share` of the budget. Flushes the batch when one is due
-   * (or never was); otherwise answers from memory.
+   * (or never was, or `force` and there is one); otherwise answers from memory.
    */
-  async tripped(ns: FuseStubNs | undefined, budget: number, now: number, share = 1, ipCap = Math.floor(budget * IP_DAILY_SHARE)): Promise<boolean> {
+  async tripped(ns: FuseStubNs | undefined, budget: number, now: number, share = 1, ipCap = Math.floor(budget * IP_DAILY_SHARE), force = false): Promise<boolean> {
     const day = utcDay(now);
     this.rollDay(now);
     const limit = Math.max(1, Math.floor(budget * share));
     if (this.lastNDay === day && this.lastN >= limit) return true;
     if (!ns) return false;
-    const due = this.lastFlush === -Infinity || this.pending >= this.flushEvery || (this.pending > 0 && now - this.lastFlush >= this.flushMs);
+    const due = this.lastFlush === -Infinity || this.pending >= this.flushEvery || (this.pending > 0 && now - this.lastFlush >= this.flushMs) || (force && (this.pending > 0 || this.pendingIp.size > 0));
     if (!due) return false;
     const add = Math.ceil(this.pending) + 1; // +1: the flush is itself a Durable Object request
     const ip: Record<string, number> = {};

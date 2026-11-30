@@ -54,6 +54,13 @@ export const WRITE_TYPES: ReadonlySet<string> = new Set(["set_settings", "set_te
 export const HEARTBEAT = "h";
 export const HEARTBEAT_MS = 20_000;
 export const STALE_MS = 60_000;
+/**
+ * A wake that finds players storage has online but without a socket (the object was reset, or the
+ * worker restarted: every socket cut, no close events) holds the round's EARLY reveal this long, so
+ * they can reconnect and guess (review 5). partysocket's first retry comes after 1-5 s. The round
+ * timer still ends the round on time, and an untimed round still has the host's `reveal_now`.
+ */
+export const RESUME_GRACE_MS = 10_000;
 /** A deal that hasn't landed by then (e.g. the object restarted mid-call) counts as failed. */
 export const DEAL_DEADLINE_MS = 20_000;
 /** A results call with no outcome by then (e.g. a restart mid-call) is retried. */
