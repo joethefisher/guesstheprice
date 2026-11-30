@@ -5,6 +5,8 @@
  * cannot collide with any existing host keys.
  */
 
+import { accuracyShareEmoji } from "../share-grid";
+
 export const STORAGE_KEY = "pricetag.daily.v1";
 
 // Day 1 of the daily game.
@@ -224,7 +226,9 @@ export function recordResult(
 }
 
 /**
- * Returns the emoji for a given accuracy bucket — used in share text.
+ * Returns the emoji for a given accuracy bucket, used by the profile's
+ * bucket breakdown. Share text uses the B3 share-grid map instead
+ * (src/lib/share-grid.ts), so it matches the share card.
  */
 export function bucketEmoji(bucket: AccuracyBucket): string {
   switch (bucket) {
@@ -280,7 +284,7 @@ export function buildShareText(
   shareUrl?: string
 ): string {
   const recent = history.slice(-7).filter((v) => v !== null) as number[];
-  const emojiRow = recent.map((v) => bucketEmoji(accuracyToBucket(v))).join("");
+  const emojiRow = recent.map((v) => accuracyShareEmoji(v)).join("");
   const lines = [
     `Guess the Price #${dailyNumber}: ${accuracy}%`,
     emojiRow,

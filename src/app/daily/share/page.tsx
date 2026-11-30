@@ -1,7 +1,8 @@
 import { type Metadata } from "next";
 import Link from "next/link";
 import Image from "next/image";
-import { parseSharePayloadServer, bucketEmoji, accuracyToBucket } from "@/lib/daily/service";
+import { parseSharePayloadServer } from "@/lib/daily/service";
+import { accuracyShareEmoji, accuracyShareTone, SHARE_COLOR_NIGHT } from "@/lib/share-grid";
 
 interface Props {
   searchParams: Promise<{ v?: string }>;
@@ -14,7 +15,8 @@ export async function generateMetadata({ searchParams }: Props): Promise<Metadat
     return { title: "Daily result | Guess the Price" };
   }
   const recent = payload.h.slice(-7);
-  const emojiRow = recent.map((v) => (v != null ? bucketEmoji(accuracyToBucket(v)) : "⬜")).join("");
+  // Same squares as the copied text: played days only, share-grid colours.
+  const emojiRow = recent.filter((v): v is number => v != null).map(accuracyShareEmoji).join("");
   return {
     title: `Guess the Price #${payload.n}: ${payload.a}% · ${payload.c}, ${payload.t}`,
     description: `${emojiRow} · ${payload.s} day streak. Can you beat it?`,
@@ -57,11 +59,9 @@ export default async function DailySharePage({ searchParams }: Props) {
     year: "numeric",
   });
 
-  // B3 share squares: yellow bullseye-ish, green close, slate way off.
+  // B3 share squares: yellow bullseye, green close, slate miss.
   function accuracyColor(v: number): string {
-    if (v >= 98) return "#FFCE1F";
-    if (v >= 85) return "#3DDC84";
-    return "#8B94A0";
+    return SHARE_COLOR_NIGHT[accuracyShareTone(v)];
   }
 
   return (

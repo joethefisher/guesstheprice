@@ -3,6 +3,7 @@
 import { useState, useCallback } from "react";
 import { motion } from "framer-motion";
 import { buildShareText, buildShareUrl } from "@/lib/daily/service";
+import { accuracyShareTone, SHARE_COLOR_NIGHT } from "@/lib/share-grid";
 import type { DailyResult, DailyStorage, SharePayload } from "@/lib/daily/service";
 import type { ListingPublic } from "@/lib/game";
 
@@ -20,11 +21,10 @@ function formatPrice(n: number): string {
   return `$${n}`;
 }
 
-// Share squares: yellow bullseye-ish, green close, slate way off.
+// Share squares, same map as every share surface: yellow bullseye, green
+// close, slate miss (src/lib/share-grid.ts).
 function accuracyColor(v: number): string {
-  if (v >= 98) return "var(--sold)";
-  if (v >= 85) return "var(--night-hit)";
-  return "var(--night-miss)";
+  return SHARE_COLOR_NIGHT[accuracyShareTone(v)];
 }
 
 export function DailyShare({ result, storage, dailyNumber, listing, onClose }: Props) {
@@ -202,7 +202,7 @@ export function DailyShare({ result, storage, dailyNumber, listing, onClose }: P
 
           {/* Share text preview */}
           <div
-            className="mb-4 py-2.5 px-3 rounded-[10px] bg-[rgba(247,244,238,0.04)] num text-sm leading-[1.7] text-paper-60 whitespace-pre-wrap"
+            className="mb-4 py-2.5 px-3 rounded-[10px] bg-[rgba(247,244,238,0.04)] num text-sm leading-[1.7] text-paper-60 whitespace-pre-wrap [overflow-wrap:anywhere]"
             
           >
             {shareText}

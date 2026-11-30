@@ -9,6 +9,7 @@ import { FlapBoard, boardPrice } from "@/components/brand/FlapBoard";
 import type { BulbState } from "@/components/brand/Bulbs";
 import { planReveal, useRevealClock, boardAt, digitCount } from "@/components/brand/revealTimeline";
 import { useMediaQuery } from "@/components/brand/useMediaQuery";
+import { useHeroFlapSize } from "@/components/brand/useHeroFlapSize";
 import { RevealRiders } from "@/components/RevealRiders";
 import { tierFromErrorPct } from "@/lib/scoring";
 import { GhostButton, DarkIconButton } from "./DailyShared";
@@ -71,6 +72,7 @@ export function DailyReveal({
   onExit,
 }: Props) {
   const desktop = useMediaQuery("(min-width: 1024px)");
+  const flapSize = useHeroFlapSize();
   const { homes: savedHomes, add: addSavedHome, remove: removeSavedHome } = useSavedHomes();
   const isAlreadySaved = savedHomes.some((s) => s.listingId === listing.id);
 
@@ -154,6 +156,7 @@ export function DailyReveal({
               night
               className="w-full max-w-[400px] lg:max-w-[520px]"
               large={desktop}
+              flapSize={flapSize}
               bulbs={bulbs}
               bulbStepMs={bulbStep}
               sold={t === Number.POSITIVE_INFINITY ? "on" : "slap"}
@@ -161,13 +164,13 @@ export function DailyReveal({
               soldAngle={wayOff ? -11 : -9}
               joltKey={t === Number.POSITIVE_INFINITY ? 0 : 1}
               joltDelay={plan.slapLand / 1000}
-              board={<FlapBoard text={board.text} spin={board.spin} size={desktop ? "xxl" : "xl"} label={`Listed at ${formatPrice(result.actual)}`} />}
+              board={<FlapBoard text={board.text} spin={board.spin} size={flapSize} label={`Listed at ${formatPrice(result.actual)}`} />}
               riders={
                 <RevealRiders
                   night
                   t={t}
                   plan={plan}
-                  result={{ guess: result.guess, errorPct: result.pctOff, errorDollars: result.guess - result.actual, tier }}
+                  result={{ guess: result.guess, actualPrice: result.actual, tier }}
                 />
               }
             />

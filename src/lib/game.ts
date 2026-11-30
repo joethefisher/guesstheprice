@@ -1,4 +1,5 @@
 import type { MapBlock, LatLng } from "@/lib/map";
+import { tierShareEmoji } from "@/lib/share-grid";
 
 export type AccuracyTier = "expert" | "nailed" | "solid" | "ballpark" | "off" | "yikes";
 
@@ -109,17 +110,8 @@ export function chunkGraphemes(s: string, n: number): string[] {
   return rows;
 }
 
+/** Text-export square for a round. Same map as the share card: yellow
+ *  bullseye, green close, white miss (src/lib/share-grid.ts). */
 export function tierEmoji(tier: AccuracyTier): string {
-  switch (tier) {
-    case "expert":
-    case "nailed":
-      return "🟩";
-    case "solid":
-      return "🟨";
-    case "ballpark":
-      return "🟧";
-    case "off":
-    case "yikes":
-      return "🟥";
-  }
+  return tierShareEmoji(tier);
 }

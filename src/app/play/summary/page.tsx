@@ -9,7 +9,6 @@ import {
   formatPrice,
   formatDelta,
   tierEmoji,
-  chunkGraphemes,
   type RoundResult,
 } from "@/lib/game";
 import { events } from "@/lib/analytics";
@@ -17,7 +16,8 @@ import { ForSaleSign, HangingRider } from "@/components/brand/ForSaleSign";
 import { FlapBoard, boardPrice } from "@/components/brand/FlapBoard";
 import { HouseMark } from "@/components/brand/Logo";
 import { TIER_RIDER } from "@/components/GameChips";
-import { deltaLine } from "@/components/RevealRiders";
+import { guessDelta } from "@/lib/delta";
+import { shareTone, SHARE_COLOR_DAY } from "@/lib/share-grid";
 
 function SummaryContent() {
   const router = useRouter();
@@ -146,7 +146,6 @@ function SummaryContent() {
                 const isWorst = r === worstRound;
                 const accuracy = Math.max(0, Math.round((1 - r.errorPct) * 100));
                 const photo = r.listing.photos[0]?.url;
-                const tone = TIER_RIDER[r.tier]?.tone ?? "miss";
                 return (
                   <div key={i} className="flyer relative">
                     {photo && (
@@ -155,7 +154,7 @@ function SummaryContent() {
                     <div className="px-1 pb-0.5 pt-2">
                       <div className="flex items-center justify-between">
                         <span className="text-xs font-semibold text-muted">House {i + 1}</span>
-                        <span className={`h-3 w-3 rounded-[2px] ${tone === "sold" ? "bg-sign-sold" : tone === "hit" ? "bg-hit" : "bg-miss"}`} aria-label={TIER_RIDER[r.tier]?.label} />
+                        <span className="h-3 w-3 rounded-[2px]" style={{ background: SHARE_COLOR_DAY[shareTone(r.tier)] }} aria-label={TIER_RIDER[r.tier]?.label} />
                       </div>
                       <div className="num text-[22px] leading-6 text-ink">{accuracy}%</div>
                       <div className="truncate text-xs font-medium text-muted">{r.listing.neighborhood ?? r.listing.city}</div>
@@ -185,7 +184,7 @@ function SummaryContent() {
                     <span className="num text-[19px]">{formatPrice(worstRound.guess)}</span> for a <span className="num text-[19px]">{formatPrice(worstRound.actualPrice)}</span> home.
                   </div>
                   <div className="num text-[15px] text-miss">
-                    {formatDelta(worstRound.errorDollars)} · {Math.round(worstRound.errorPct * 100)}% off
+                    {formatDelta(worstRound.errorDollars)} · {guessDelta(worstRound.guess, worstRound.actualPrice)}
                   </div>
                 </div>
               </div>
@@ -208,9 +207,9 @@ function SummaryContent() {
           <div className="flex flex-col gap-3">
             <ShareCard round={shareRound} history={history} />
             <div className="card px-4 py-3">
-              <pre className="m-0 mb-2 font-words text-lg leading-[1.5] tracking-[0.05em] text-ink">
-                {chunkGraphemes(emojiGrid, 5).join("\n")}
-              </pre>
+              {/* The copied text uses emoji squares; on screen the row is
+                  drawn with the card's own squares so the two agree. */}
+              <ShareSquares history={history} className="mb-2" size={20} />
               <div className="mb-3 text-sm font-semibold text-muted">
                 <span className="num text-[16px]">{avgAccuracy}%</span> accurate · <span className="num text-[16px]">{streak}</span>-game streak
               </div>
@@ -245,27 +244,39 @@ function ShareCard({ round, history }: { round: RoundResult; history: RoundResul
         <ForSaleSign
           compact
           sold="on"
+          flapSize="md"
           className="mt-2 w-[82%]"
           board={<FlapBoard text={boardPrice(round.actualPrice)} size="md" label={`Listed at ${formatPrice(round.actualPrice)}`} />}
           riders={
             <HangingRider>
               <span className="whitespace-nowrap text-[12px] font-semibold text-muted">
-                You <span className="num text-[16px] text-ink">{formatPrice(round.guess)}</span> · <span className="num text-[16px]" style={{ color: (TIER_RIDER[round.tier]?.tone ?? "miss") === "miss" ? "var(--miss)" : "var(--hit)" }}>{deltaLine(round.errorPct, round.errorDollars)}</span>
+                You <span className="num text-[16px] text-ink">{formatPrice(round.guess)}</span> · <span className="num text-[16px]" style={{ color: (TIER_RIDER[round.tier]?.tone ?? "miss") === "miss" ? "var(--miss)" : "var(--hit)" }}>{guessDelta(round.guess, round.actualPrice)}</span>
               </span>
             </HangingRider>
           }
         />
-        <div className="mt-2 flex gap-1.5" aria-label="Round results">
-          {history.map((r, i) => {
-            const tone = TIER_RIDER[r.tier]?.tone ?? "miss";
-            return <span key={i} className={`h-4 w-4 rounded-[3px] ${tone === "sold" ? "bg-sign-sold" : tone === "hit" ? "bg-hit" : "bg-miss"}`} />;
-          })}
-        </div>
+        <ShareSquares history={history} className="mt-2" size={16} />
         <div className="absolute inset-x-0 bottom-[3%] flex items-center justify-center gap-2">
           <HouseMark size={26} />
           <span className="text-[13px] font-semibold text-ink">guesstheprice.ai</span>
         </div>
       </div>
+    </div>
+  );
+}
+
+/** Round squares in the share-grid colours: yellow bullseye, green close,
+ *  slate miss. Used on the card and under it. */
+function ShareSquares({ history, size, className = "" }: { history: RoundResult[]; size: number; className?: string }) {
+  return (
+    <div className={`flex gap-1.5 ${className}`} role="img" aria-label={`Round results: ${history.map((r) => TIER_RIDER[r.tier]?.label ?? "Way off").join(", ")}`}>
+      {history.map((r, i) => (
+        <span
+          key={i}
+          className="block flex-none rounded-[3px]"
+          style={{ width: size, height: size, background: SHARE_COLOR_DAY[shareTone(r.tier)] }}
+        />
+      ))}
     </div>
   );
 }

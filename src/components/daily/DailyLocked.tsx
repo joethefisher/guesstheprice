@@ -6,9 +6,10 @@ import { Logo } from "@/components/brand/Logo";
 import { ForSaleSign, HangingRider } from "@/components/brand/ForSaleSign";
 import { FlapBoard, boardPrice } from "@/components/brand/FlapBoard";
 import { StringLights } from "@/components/brand/Bulbs";
-import { deltaLine } from "@/components/RevealRiders";
+import { guessDelta } from "@/lib/delta";
 import { Icon } from "@/components/Icons";
 import { useLast14 } from "./DailyIntro";
+import { useMediaQuery } from "@/components/brand/useMediaQuery";
 import {
   NextDailyCountdown,
   DarkIconButton,
@@ -52,7 +53,7 @@ export function DailyLocked({
   const canShowMap = !!(listing?.map && result);
 
   const days = useLast14();
-  const pctOff = result ? Math.abs(result.guess - result.actual) / result.actual : 0;
+  const flapSize = useMediaQuery("(max-width: 374px)") ? "lg" : "xl";
 
   return (
     <div className="night relative h-full w-full overflow-y-auto" style={{ background: "var(--night)", color: "var(--night-ink)" }}>
@@ -116,8 +117,9 @@ export function DailyLocked({
                 night
                 bulbs="on"
                 sold="on"
+                flapSize={flapSize}
                 className="mt-4 w-full max-w-[400px]"
-                board={<FlapBoard text={boardPrice(result.actual)} size="xl" label={`Listed at ${boardPrice(result.actual)}`} />}
+                board={<FlapBoard text={boardPrice(result.actual)} size={flapSize} label={`Listed at ${boardPrice(result.actual)}`} />}
                 riders={
                   <HangingRider tone="night">
                     <div className="flex items-baseline justify-center gap-2">
@@ -125,7 +127,7 @@ export function DailyLocked({
                       <span className="num text-[22px] leading-7">{boardPrice(result.guess)}</span>
                     </div>
                     <div className="num text-[19px] leading-[22px]" style={{ color: result.accuracy >= 85 ? "var(--night-hit)" : "var(--night-miss)" }}>
-                      {deltaLine(pctOff, result.guess - result.actual)} · {result.accuracy}%
+                      {guessDelta(result.guess, result.actual)} · {result.accuracy}%
                     </div>
                   </HangingRider>
                 }
