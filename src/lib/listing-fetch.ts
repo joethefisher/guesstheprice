@@ -2,6 +2,7 @@ import { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/db";
 import { buildMapBlock } from "@/lib/map";
 import type { ListingPublic } from "@/lib/game";
+import { answerPrice } from "@/lib/answer-price";
 
 /**
  * Server-side listing queries that hydrate `ListingPublic` from Postgres
@@ -156,6 +157,68 @@ export async function fetchDailyListing(offset: number): Promise<ListingPublic |
     return null;
   }
   return rows.length ? rowToPublic(rows[0]) : null;
+}
+
+/**
+ * Open House deal pool (spec multiplayer §8): up to `limit` random playable listings, none of
+ * `exclude`, with their state (the deal caps houses per state). Throws on DB error (the deal
+ * route answers 500 and the worker retries).
+ */
+export async function pickOpenHousePool(exclude: string[], limit: number): Promise<{ id: string; state: string }[]> {
+  const n = Math.min(500, Math.max(1, limit | 0));
+  return prisma.$queryRaw<{ id: string; state: string }[]>(Prisma.sql`
+    SELECT id, state FROM "Listing"
+    WHERE ${PLAYABLE_SQL}
+      AND NOT (id = ANY(${exclude}::text[]))
+    ORDER BY RANDOM()
+    LIMIT ${n}
+  `);
+}
+
+/**
+ * One dealt house: the public listing plus the server-only answer and reveal fields. SERVER
+ * ONLY: only the HMAC-signed internal deal response may carry `answer`, `streetAddress`, `exact`.
+ */
+export interface DealHouse {
+  listing: ListingPublic;
+  answer: number;
+  streetAddress: string;
+  exact: { lat: number; lng: number } | null;
+}
+
+/**
+ * Hydrate dealt houses, in the order of `ids`. With `playableOnly` (a new deal), a listing that
+ * is missing or no longer playable is left out, so the caller sees a shorter list. Without it
+ * (re-sending an existing deal), every listing that still exists comes back and `answer` is the
+ * current listPrice (the caller uses its own snapshot instead).
+ */
+export async function fetchDealHouses(ids: string[], opts: { playableOnly: boolean }): Promise<DealHouse[]> {
+  if (ids.length === 0) return [];
+  const playable = opts.playableOnly ? Prisma.sql`AND ${PLAYABLE_SQL}` : Prisma.empty;
+  const picked = Prisma.sql`SELECT id FROM "Listing" WHERE id = ANY(${ids}::text[]) ${playable}`;
+  const [rows, secrets] = await Promise.all([
+    prisma.$queryRaw<ListingRow[]>(listingQuery(picked)),
+    prisma.listing.findMany({
+      where: { id: { in: ids }, ...(opts.playableOnly ? PLAYABLE_WHERE : {}) },
+      select: { id: true, listPrice: true, streetAddress: true, latitude: true, longitude: true },
+    }),
+  ]);
+  const pub = new Map(rows.map((r) => [r.id, rowToPublic(r)]));
+  const sec = new Map(secrets.map((s) => [s.id, s]));
+  const out: DealHouse[] = [];
+  for (const id of ids) {
+    const p = pub.get(id);
+    const s = sec.get(id);
+    const answer = s ? answerPrice(s) : null;
+    if (!p || !s || (opts.playableOnly && answer == null)) continue;
+    out.push({
+      listing: p,
+      answer: answer ?? 0,
+      streetAddress: s.streetAddress,
+      exact: s.latitude != null && s.longitude != null ? { lat: s.latitude, lng: s.longitude } : null,
+    });
+  }
+  return out;
 }
 
 /** Count of active + recent listings — needed for daily offset calculation. */

@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { auth } from "@/lib/auth";
 import { prisma } from "@/lib/db";
+import { liveOpenHouseListings } from "@/lib/open-house/guard";
 
 export const dynamic = "force-dynamic";
 
@@ -122,10 +123,22 @@ export async function POST(req: NextRequest) {
     }
   }
 
+  // Open House oracle closure (spec multiplayer §9.2): a house in a live game is saved
+  // WITHOUT a price (as a pre-reveal save), so GET /api/saved can't hand out its answer.
+  // Inactive (null, no store call) while FEATURE_OPEN_HOUSE is off.
+  let inLiveGame = false;
+  if (guess != null) {
+    try {
+      inLiveGame = (await liveOpenHouseListings([listingId]))?.has(listingId) ?? false;
+    } catch {
+      return NextResponse.json({ error: "save failed" }, { status: 503 });
+    }
+  }
+
   // Score fields only get written when this is a reveal-upgrade (guess != null).
   // A subsequent pre-reveal click on an existing saved row must not clobber the
   // user's actual score data with nulls.
-  const hasScore = guess != null;
+  const hasScore = guess != null && !inLiveGame;
   const scoreData = hasScore
     ? {
         guess,
