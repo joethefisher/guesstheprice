@@ -11,6 +11,7 @@ import { RevealView } from "@/components/open-house/RevealView";
 import { FinalView } from "@/components/open-house/FinalView";
 import { Countdown, EndedView, Joining, NameStep, ReconnectOverlay } from "@/components/open-house/screens";
 import { ErrorToast } from "@/components/open-house/ErrorToast";
+import { Inert } from "@/components/open-house/parts";
 import { NAME_STORAGE_KEY, hostSettingsKey, joinedKey, readStored, writeStored } from "@/components/open-house/storage";
 import { Settings, type Settings as SettingsT } from "@/lib/open-house/protocol";
 
@@ -165,9 +166,9 @@ export default function OpenHouseClient({ code, preview, signedIn, username }: P
       body = (
         <>
           {r && (
-            <div aria-hidden="true" className="pointer-events-none">
+            <Inert>
               <RoundView key={r.n} round={r} players={state.players} you={state.you} offset={offset} isHost={false} pending={false} onLock={() => {}} onRevealNow={() => {}} onExit={() => {}} />
-            </div>
+            </Inert>
           )}
           {!r && <div className="min-h-[100dvh] bg-paper" />}
           <RevealView

@@ -7,7 +7,8 @@ import { DESKTOP, PHONE, hostOpenHouse, joinByLink, newPlayer, waitForReveal, wa
 
 /**
  * Design review captures (not a CI gate): the lobby, settings, round, reveal, scoreboard and
- * final screens at 390x844@2x and 1440x900, written to design/staging/open-house/.
+ * final screens at 390x844@2x and 1440x900 (plus the round at 390x664, a short phone), written to
+ * design/staging/open-house/.
  * Run: OH_SCREENSHOTS=1 npx playwright test -c playwright.open-house.config.ts screens.e2e.ts
  *
  * To make the reveal look like a real game, guesses are spread around each house's real price,
@@ -95,13 +96,19 @@ test("capture open house screens", async ({ browser }) => {
       await slide(host, 0.56);
       await slide(gus, 0.5);
       await settle(host.page, 2500);
-      await gus.page.getByTestId("lock-in").scrollIntoViewIfNeeded();
+      // "Lock it in" sits in the phone's fixed bottom bar: the guess shot scrolls to the slider
+      await gus.page.getByTestId("guess-input-tabs").evaluate((el) => window.scrollTo(0, el.getBoundingClientRect().top + window.scrollY - 140));
       await settle(gus.page, 300);
       await shot(gus, "round-mobile-guess");
       await gus.page.evaluate(() => window.scrollTo(0, 0));
       await settle(gus.page, 300);
       await shot(host, "round-desktop");
       await shot(gus, "round-mobile");
+      await gus.page.setViewportSize({ width: 390, height: 664 });
+      await settle(gus.page, 500);
+      await shot(gus, "round-mobile-664");
+      await gus.page.setViewportSize({ width: 390, height: 844 });
+      await settle(gus.page, 300);
       await lockTyped(others[2], price * factors.Mara[0]);
       await lockTyped(host, price * factors.Hana[0]);
       await lockTyped(gus, price * factors.Gus[0]);

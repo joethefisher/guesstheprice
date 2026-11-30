@@ -18,7 +18,10 @@ import {
   type Ticket,
   type WsFactory,
 } from "@/lib/open-house/client/connection";
-import { applyServerMsg, initialMirror, markGuessSent, pruneEmotes, type Mirror } from "@/lib/open-house/client/mirror";
+import { applyServerMsg, guessToResend, initialMirror, markGuessSent, pruneEmotes, type Mirror } from "@/lib/open-house/client/mirror";
+
+/** A guess with no `locked` (or error) this long after it was sent: probe the socket. */
+export const GUESS_ACK_MS = 5_000;
 import type { ServerMsg } from "@/lib/open-house/protocol";
 
 type Action =
@@ -126,14 +129,16 @@ export function useOpenHouse({ code, fetchTicket, enabled, session = 0, createSo
     });
     connRef.current = conn;
     conn.start();
-    const nudge = () => conn.nudge();
+    // Back online / tab visible again: reconnect now if waiting, else probe the socket (a phone
+    // that switched networks or slept keeps a half-open socket that looks open).
+    const wake = () => conn.probe();
     const onVisible = () => {
-      if (document.visibilityState === "visible") conn.nudge();
+      if (document.visibilityState === "visible") conn.probe();
     };
-    window.addEventListener("online", nudge);
+    window.addEventListener("online", wake);
     document.addEventListener("visibilitychange", onVisible);
     return () => {
-      window.removeEventListener("online", nudge);
+      window.removeEventListener("online", wake);
       document.removeEventListener("visibilitychange", onVisible);
       conn.stop();
       if (connRef.current === conn) connRef.current = null;
@@ -149,6 +154,26 @@ export function useOpenHouse({ code, fetchTicket, enabled, session = 0, createSo
   }, [hasEmotes]);
 
   const send = useCallback((msg: ClientMsg) => connRef.current?.send(msg) ?? false, []);
+
+  // A guess that went into a socket which died before the server read it: the reconnect's welcome
+  // kept it pending (round still open, no guess of mine on the server), so send it again, once per
+  // welcome. If this send fails too, the next welcome retries.
+  const resentAt = useRef(0);
+  useEffect(() => {
+    if (state.welcomes === resentAt.current) return;
+    resentAt.current = state.welcomes;
+    const g = guessToResend(state);
+    if (g) send({ type: "guess", n: g.n, value: g.value });
+  }, [state, send]);
+
+  // A guess unanswered for GUESS_ACK_MS: the socket may be half-open. Probe it (no pong = reconnect,
+  // and the welcome above resends the guess). Restarts on every (re)send.
+  const pendingKey = state.pendingGuess ? `${state.pendingGuess.n}:${state.pendingGuess.value}:${state.welcomes}` : null;
+  useEffect(() => {
+    if (!pendingKey) return;
+    const t = setTimeout(() => connRef.current?.probe(), GUESS_ACK_MS);
+    return () => clearTimeout(t);
+  }, [pendingKey]);
 
   const actions = useMemo<OpenHouseActions>(
     () => ({

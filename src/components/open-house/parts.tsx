@@ -1,5 +1,6 @@
 "use client";
 
+import { useLayoutEffect, useRef } from "react";
 import { Wordmark } from "@/components/Wordmark";
 import { Icon } from "@/components/Icons";
 import { initials } from "@/lib/open-house/client/view-model";
@@ -18,6 +19,22 @@ export function OpenHouseHeader({ children, onExit, exitLabel = "Leave open hous
         </button>
       )}
     </header>
+  );
+}
+
+/**
+ * Content kept on screen but out of reach behind a modal: `inert` (no focus, no clicks, hidden
+ * from assistive tech). Set on the DOM node because React 18 has no `inert` prop.
+ */
+export function Inert({ children }: { children: React.ReactNode }) {
+  const ref = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    ref.current?.setAttribute("inert", "");
+  }, []);
+  return (
+    <div ref={ref} className="pointer-events-none" data-testid="inert-background">
+      {children}
+    </div>
   );
 }
 

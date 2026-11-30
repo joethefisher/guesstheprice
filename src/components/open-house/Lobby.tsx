@@ -208,7 +208,7 @@ export function PlayerList({
                 {manage && (
                   <button
                     type="button"
-                    className="btn-ghost text-sm text-ink-mute !px-2 !py-1"
+                    className="btn-ghost text-sm text-ink-mute !p-0 w-11 h-11 -my-1 grid place-items-center rounded-pill hover:bg-ink-06"
                     aria-expanded={open === p.id}
                     aria-label={`Manage ${p.name}`}
                     onClick={() => setOpen(open === p.id ? null : p.id)}

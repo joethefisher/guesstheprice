@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { PhotoCarousel } from "@/components/PhotoCarousel";
 import { PriceSlider } from "@/components/PriceSlider";
 import { RoundPill, Stat } from "@/components/GameChips";
@@ -33,7 +33,9 @@ interface Props {
 
 /**
  * Round n (spec §3): the house, a server-clocked countdown, the guess control, "Lock it in"
- * (final), and who has locked (never what they guessed). Same layout as /play.
+ * (final), and who has locked (never what they guessed). The /play layout on desktop; on a phone
+ * the lock strip and "Lock it in" sit in a fixed bottom bar (the lobby's pattern, safe-area
+ * padded) so the button is never below the fold in a timed round, and the photo is shorter.
  */
 export function RoundView({ round, players, you, offset, isHost, pending, onLock, onRevealNow, onExit }: Props) {
   const listing = round.listing;
@@ -54,15 +56,21 @@ export function RoundView({ round, players, you, offset, isHost, pending, onLock
   const value = tab === "type" ? (parsePrice(typed) ?? null) : touched ? guess : null;
   const canLock = iPlay && !locked && !pending && !timeUp && value !== null;
 
+  // The phone's fixed bar is out of flow: pad the page end by its height so everything after it
+  // (the map, the site footer) can scroll clear of it.
+  const barRef = useRef<HTMLDivElement>(null);
+  useFixedBarPadding(barRef);
+
   return (
     <DailyMapsProvider>
       <div className="min-h-[100dvh] flex flex-col bg-paper">
         <OpenHouseHeader onExit={onExit}>
           <RoundPill current={round.n} total={round.total} />
         </OpenHouseHeader>
+        <TimeAnnouncer sec={left} />
 
         <main className="flex-1 flex flex-col md:grid md:grid-cols-[1.55fr_1fr]">
-          <div className="relative p-4 md:p-7 h-[48vh] md:h-auto">
+          <div className="relative p-4 md:p-7 h-[30vh] min-h-[200px] md:min-h-0 md:h-auto">
             <div className="h-full rounded-5 overflow-hidden">
               <PhotoCarousel photos={listing.photos} />
             </div>
@@ -79,7 +87,7 @@ export function RoundView({ round, players, you, offset, isHost, pending, onLock
                 {listing.neighborhood ? `${listing.neighborhood}, ` : ""}
                 {listing.city}, {listing.state}
               </h2>
-              <div className="flex flex-wrap gap-x-6 sm:gap-x-5 gap-y-2.5 mb-5">
+              <div className="flex flex-wrap gap-x-6 sm:gap-x-5 gap-y-2.5 mb-4 md:mb-5">
                 <Stat icon={Icon.Bed} label="beds" value={listing.beds === 0 ? "Studio" : listing.beds} />
                 <Stat icon={Icon.Bath} label="baths" value={listing.baths} />
                 {listing.sqft && <Stat icon={Icon.Sqft} label="sqft" value={listing.sqft.toLocaleString()} />}
@@ -87,7 +95,7 @@ export function RoundView({ round, players, you, offset, isHost, pending, onLock
                 {listing.lotSqft && <Stat icon={Icon.Lot} label="lot sqft" value={listing.lotSqft.toLocaleString()} />}
               </div>
 
-              <hr className="hairline mt-2 mb-6 md:mt-0 md:mb-5" />
+              <hr className="hairline mt-1 mb-4 md:mt-0 md:mb-5" />
 
               {!iPlay ? (
                 <p className="body text-ink-mute m-0 mb-4" data-testid="late-join">
@@ -105,20 +113,11 @@ export function RoundView({ round, players, you, offset, isHost, pending, onLock
                   <div className={`display tnum mb-4 text-display-l leading-none transition-colors duration-200 ${value !== null ? "text-ink" : "text-ink-quiet"}`}>
                     {value !== null ? formatPrice(value) : "$———"}
                   </div>
-                  <div className="flex gap-1 mb-2" role="tablist" aria-label="Guess input">
+                  <div className="flex gap-1 mb-1 -mt-1.5" role="tablist" aria-label="Guess input" data-testid="guess-input-tabs">
                     {(["slider", "type"] as GuessTab[]).map((t) => (
-                      <button
-                        key={t}
-                        type="button"
-                        role="tab"
-                        aria-selected={tab === t}
-                        onClick={() => setTab(t)}
-                        className={`rounded-pill px-3.5 py-1.5 text-sm font-semibold cursor-pointer transition-colors duration-200 ${
-                          tab === t ? "bg-ink text-paper" : "bg-ink-06 text-ink-mute"
-                        }`}
-                      >
+                      <PillTab key={t} selected={tab === t} onClick={() => setTab(t)}>
                         {t === "slider" ? "Slider" : "Type a number"}
-                      </button>
+                      </PillTab>
                     ))}
                   </div>
                   {tab === "slider" ? (
@@ -162,7 +161,11 @@ export function RoundView({ round, players, you, offset, isHost, pending, onLock
               )}
             </div>
 
-            <div className="flex flex-col gap-3 mt-6 px-4 md:pl-7 md:pr-0">
+            <div
+              ref={barRef}
+              className="fixed md:static inset-x-0 bottom-0 z-20 bg-paper md:bg-transparent border-t border-rule md:border-0 flex flex-col gap-2.5 md:gap-3 md:mt-6 px-4 md:pl-7 md:pr-0 pt-3 md:pt-0 pb-safe-plus [--pad:12px] md:pb-0"
+              data-testid="round-actions"
+            >
               <LockStrip active={active} lockedSet={lockedSet} you={you} lockedCount={lockedCount} />
               {iPlay && !locked && (
                 <button
@@ -189,6 +192,7 @@ export function RoundView({ round, players, you, offset, isHost, pending, onLock
   );
 }
 
+/** The visible clock. Silent for screen readers on purpose: TimeAnnouncer speaks at 10 s and 0. */
 function TimerPill({ sec }: { sec: number }) {
   const urgent = sec <= 10;
   return (
@@ -196,25 +200,83 @@ function TimerPill({ sec }: { sec: number }) {
       className={`absolute top-7 right-7 md:top-10 md:right-10 z-10 tnum inline-flex items-center gap-2 rounded-pill px-3.5 py-2 text-md font-bold shadow-icon-sm ${
         urgent ? "bg-accent text-white" : "bg-paper-95 text-ink"
       }`}
-      role="timer"
-      aria-label={`${sec} seconds left`}
       data-testid="round-timer"
     >
       <Icon.Year size={16} />
+      <span className="sr-only">Time left </span>
       {formatClock(sec)}
     </div>
   );
 }
 
-function LockStrip({ active, lockedSet, you, lockedCount }: { active: PublicPlayer[]; lockedSet: Set<string>; you: string | null; lockedCount: number }) {
+/** What the round's live region says: once at 10 s left, once at time's up (no per-second chatter). */
+export function timeAnnouncement(sec: number | null): string {
+  if (sec === null) return "";
+  if (sec === 0) return "Time's up";
+  return sec <= 10 ? "10 seconds left" : "";
+}
+
+function TimeAnnouncer({ sec }: { sec: number | null }) {
   return (
-    <div className="flex items-center gap-3 min-h-[36px]" data-testid="lock-strip" aria-live="polite">
-      <div className="flex gap-1">
+    <div className="sr-only" aria-live="assertive" aria-atomic="true" data-testid="time-announcer">
+      {timeAnnouncement(sec)}
+    </div>
+  );
+}
+
+/**
+ * A pill tab with a 44 px tall hit area (the button) around the 31 px pill (the look). Used by
+ * the guess input tabs here and the reveal's tabs.
+ */
+export function PillTab({ selected, onClick, children }: { selected: boolean; onClick: () => void; children: React.ReactNode }) {
+  return (
+    <button type="button" role="tab" aria-selected={selected} onClick={onClick} className="group min-h-[44px] flex items-center cursor-pointer rounded-pill focus-visible:outline-none">
+      <span
+        className={`rounded-pill px-3.5 py-1.5 text-sm font-semibold transition-colors duration-200 group-focus-visible:outline group-focus-visible:outline-[3px] group-focus-visible:outline-ink group-focus-visible:outline-offset-2 ${
+          selected ? "bg-ink text-paper" : "bg-ink-06 text-ink-mute"
+        }`}
+      >
+        {children}
+      </span>
+    </button>
+  );
+}
+
+/**
+ * While `ref` is a fixed bottom bar (below md), pad the body's end by its height, kept current as
+ * it resizes, so the last of the page (the site footer included) scrolls clear of it.
+ */
+function useFixedBarPadding(ref: React.RefObject<HTMLElement | null>): void {
+  useEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    const body = document.body;
+    const apply = () => {
+      body.style.paddingBottom = getComputedStyle(el).position === "fixed" ? `${Math.ceil(el.getBoundingClientRect().height)}px` : "";
+    };
+    apply();
+    const ro = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(apply);
+    ro?.observe(el);
+    window.addEventListener("resize", apply);
+    return () => {
+      ro?.disconnect();
+      window.removeEventListener("resize", apply);
+      body.style.paddingBottom = "";
+    };
+  }, [ref]);
+}
+
+function LockStrip({ active, lockedSet, you, lockedCount }: { active: PublicPlayer[]; lockedSet: Set<string>; you: string | null; lockedCount: number }) {
+  // Up to 12 players: past 6 the avatars overlap so the strip fits a 390 px phone bar.
+  const crowded = active.length > 6;
+  return (
+    <div className="flex flex-wrap items-center gap-x-3 gap-y-1 min-h-[32px] md:min-h-[36px]" data-testid="lock-strip" aria-live="polite">
+      <div className={`flex ${crowded ? "-space-x-2" : "gap-1"}`}>
         {active.map((p) => {
           const done = lockedSet.has(p.id);
           return (
             <span key={p.id} className="relative" title={`${p.name}${done ? ", locked in" : ""}`}>
-              <span className={`block rounded-pill ring-2 ${done ? "ring-moss" : "ring-transparent"}`}>
+              <span className={`block rounded-pill ring-2 ${done ? "ring-moss" : crowded ? "ring-paper" : "ring-transparent"}`}>
                 <Avatar name={p.name} me={p.id === you} dim={!p.connected} size={28} />
               </span>
               {done && (

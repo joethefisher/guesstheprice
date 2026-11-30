@@ -44,13 +44,18 @@ export async function newPlayer(browser: Browser, name: string, opts: typeof DES
   return { name, ctx, page, frames };
 }
 
-/** Host from /open-house with `rounds` houses; returns the invite code. */
-export async function hostOpenHouse(p: Player, rounds: number): Promise<string> {
+/** Host from /open-house with `rounds` houses (and optionally a `timerSec` timer); returns the invite code. */
+export async function hostOpenHouse(p: Player, rounds: number, opts: { timerSec?: number } = {}): Promise<string> {
   await p.page.goto("/open-house");
   await p.page.getByTestId("host-name").fill(p.name);
   const houses = p.page.getByTestId("settings-panel").locator("[data-value]").first();
   while (Number(await houses.getAttribute("data-value")) > rounds) await p.page.getByRole("button", { name: "Fewer houses" }).click();
   while (Number(await houses.getAttribute("data-value")) < rounds) await p.page.getByRole("button", { name: "More houses" }).click();
+  if (opts.timerSec) {
+    const timer = p.page.getByTestId("settings-panel").locator("[data-value]").nth(1);
+    while (Number(await timer.getAttribute("data-value")) > opts.timerSec) await p.page.getByRole("button", { name: "Fewer seconds" }).click();
+    while (Number(await timer.getAttribute("data-value")) < opts.timerSec) await p.page.getByRole("button", { name: "More seconds" }).click();
+  }
   await p.page.getByTestId("host").click();
   await expect(p.page).toHaveURL(/\/join\/[A-Z0-9]{6}$/);
   const code = (await p.page.getByTestId("invite-code").textContent())!.trim();

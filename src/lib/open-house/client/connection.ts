@@ -2,9 +2,12 @@
  * The Open House socket client (spec multiplayer §5, §6, §10). A plain WebSocket with:
  *
  *  - a fresh join ticket before EVERY (re)connect (tickets live 10 min and may become single-use);
- *  - reconnect with capped exponential backoff + jitter, reset once a `welcome` arrives;
+ *  - reconnect with capped exponential backoff + jitter (never above 3 s, so a reconnect lands
+ *    inside the server's resume grace), reset once a `welcome` arrives;
  *  - the worker's heartbeat: the text frame "h" every 20 s (the edge answers "h" without waking
  *    the object), plus a liveness watchdog that drops a half-open socket;
+ *  - a liveness probe (`probe()`: a ping that must be answered within PROBE_TIMEOUT_MS) for the
+ *    moments a half-open socket matters most: back online, tab visible again, a guess unanswered;
  *  - the clock offset (`serverNow − Date.now()`), from `welcome` and refined by ping/pong (RTT/2);
  *  - the close codes (protocol.ts CLOSE): which ones end the session, which ones retry.
  *
@@ -82,18 +85,37 @@ export interface ConnectionOpts {
   random?: () => number;
 }
 
-/** Reconnect backoff: 0.5 s, 1, 2, 4, 8, 10, 10 … (±25 % jitter). */
+/**
+ * Reconnect backoff: 0.5 s, 1, 2, then 2.4 s for good, ±25 % jitter, so no wait is ever above
+ * BACKOFF_MAX_MS (3 s, jitter included). Why 3 s: the server holds a round's early reveal for
+ * players cut by a reset for a 10 s grace, and caps the client's retry delay at 4 s by contract
+ * (PR #20: RESUME_GRACE_MS and RECONNECT_MAX_DELAY_MS in live/src/protocol.ts). That isn't on
+ * this branch yet, so the cap is hard-coded here; import RECONNECT_MAX_DELAY_MS once it lands.
+ */
 export const BACKOFF_BASE_MS = 500;
-export const BACKOFF_MAX_MS = 10_000;
+export const BACKOFF_MAX_MS = 3_000;
+export const BACKOFF_JITTER = 0.25;
+/**
+ * A ticket request refused with 429 (20 / min / IP, middleware): wait this long (±25 %) instead.
+ * Retrying a rate limit every 3 s only extends it, and a household shares one IP.
+ */
+export const RATE_LIMITED_RETRY_MS = 6_000;
 /** No frame at all (not even the edge's "h" reply) for this long = the socket is dead. */
 export const LIVENESS_MS = HEARTBEAT_MS * 2 + 5_000;
 /** Clock samples: one ping right after welcome, one shortly after, then this often. */
 export const PING_EVERY_MS = 60_000;
 export const PING_SECOND_MS = 3_000;
+/** A liveness probe's ping unanswered this long = a half-open socket: drop it and reconnect. */
+export const PROBE_TIMEOUT_MS = 4_000;
+
+function jitter(ms: number, random: () => number): number {
+  return ms * (1 - BACKOFF_JITTER + random() * 2 * BACKOFF_JITTER);
+}
 
 export function backoffMs(attempt: number, random: () => number = Math.random): number {
-  const base = Math.min(BACKOFF_MAX_MS, BACKOFF_BASE_MS * 2 ** Math.max(0, attempt - 1));
-  return Math.round(base * (0.75 + random() * 0.5));
+  // The base stops at BACKOFF_MAX_MS / 1.25, so the jittered wait never exceeds BACKOFF_MAX_MS.
+  const base = Math.min(BACKOFF_MAX_MS / (1 + BACKOFF_JITTER), BACKOFF_BASE_MS * 2 ** Math.max(0, attempt - 1));
+  return Math.min(BACKOFF_MAX_MS, Math.round(jitter(base, random)));
 }
 
 /** Close codes that end the session (anything else reconnects). */
@@ -143,6 +165,10 @@ export class OpenHouseConnection {
   private retryTimer: unknown = null;
   private heartbeatTimer: unknown = null;
   private pingTimer: unknown = null;
+  private secondPingTimer: unknown = null;
+  /** The running liveness probe: the ping's `t`, answered by a pong with t >= it. */
+  private probeTimer: unknown = null;
+  private probeT: number | null = null;
   private abort: AbortController | null = null;
   private lastFrameAt = 0;
   private welcomed = false;
@@ -187,6 +213,27 @@ export class OpenHouseConnection {
     void this.connect();
   }
 
+  /**
+   * Is the open socket really alive? Sends a ping; no pong within PROBE_TIMEOUT_MS = half-open
+   * (a phone that changed networks, a laptop that slept): drop it and reconnect at once. Waiting
+   * on a backoff: reconnect now instead. Connecting: nothing (the connect is the probe). A probe
+   * already running is not restarted.
+   */
+  probe(): void {
+    if (this.status.kind === "waiting") return this.nudge();
+    const ws = this.ws;
+    if (!ws || !this.welcomed || this.probeTimer !== null) return;
+    if (ws.readyState !== OPEN) return; // closing: the close event follows
+    this.probeT = this.sendPing(ws);
+    this.probeTimer = this.timers.setTimeout(() => {
+      this.probeTimer = null;
+      this.probeT = null;
+      if (this.ws !== ws || this.ended()) return;
+      this.dropSocket(true);
+      void this.connect();
+    }, PROBE_TIMEOUT_MS);
+  }
+
   /** Send a client message. False when the socket isn't open (nothing is queued). */
   send(msg: ClientMsg): boolean {
     if (!this.ws || this.ws.readyState !== OPEN || !this.welcomed) return false;
@@ -227,6 +274,7 @@ export class OpenHouseConnection {
       if (e instanceof TicketError) {
         const reason = endReasonForTicket(e);
         if (reason) return this.end(reason, false);
+        if (e.status === 429) return this.scheduleRetry(Math.round(jitter(RATE_LIMITED_RETRY_MS, this.random)));
       }
       return this.scheduleRetry();
     }
@@ -297,9 +345,11 @@ export class OpenHouseConnection {
       this.setStatus({ kind: "open" });
       this.sendPing(ws);
       this.timers.clearInterval(this.pingTimer);
-      this.timers.setTimeout(() => this.ws === ws && this.sendPing(ws), PING_SECOND_MS);
+      this.timers.clearTimeout(this.secondPingTimer);
+      this.secondPingTimer = this.timers.setTimeout(() => this.ws === ws && this.sendPing(ws), PING_SECOND_MS);
       this.pingTimer = this.timers.setInterval(() => this.ws === ws && this.sendPing(ws), PING_EVERY_MS);
     } else if (msg.type === "pong") {
+      if (this.probeT !== null && msg.t >= this.probeT) this.clearProbe();
       const rtt = now - msg.t;
       if (rtt >= 0 && rtt < 30_000 && (rtt <= this.bestRtt || now - this.bestAt > 5 * 60_000)) {
         this.bestRtt = rtt;
@@ -329,9 +379,18 @@ export class OpenHouseConnection {
     this.opts.onClock?.(this.offset);
   }
 
-  private sendPing(ws: WsLike): void {
-    if (ws.readyState !== OPEN) return;
-    ws.send(JSON.stringify({ type: "ping", t: this.now() } satisfies ClientMsg));
+  /** Returns the ping's `t` (null when the socket isn't open). */
+  private sendPing(ws: WsLike): number | null {
+    if (ws.readyState !== OPEN) return null;
+    const t = this.now();
+    ws.send(JSON.stringify({ type: "ping", t } satisfies ClientMsg));
+    return t;
+  }
+
+  private clearProbe(): void {
+    this.timers.clearTimeout(this.probeTimer);
+    this.probeTimer = null;
+    this.probeT = null;
   }
 
   private startHeartbeat(ws: WsLike): void {
@@ -355,8 +414,11 @@ export class OpenHouseConnection {
     this.welcomed = false;
     this.timers.clearInterval(this.heartbeatTimer);
     this.timers.clearInterval(this.pingTimer);
+    this.timers.clearTimeout(this.secondPingTimer);
     this.heartbeatTimer = null;
     this.pingTimer = null;
+    this.secondPingTimer = null;
+    this.clearProbe();
     if (ws && close) {
       ws.onopen = ws.onmessage = ws.onclose = ws.onerror = null;
       try {
@@ -367,10 +429,10 @@ export class OpenHouseConnection {
     }
   }
 
-  private scheduleRetry(): void {
+  private scheduleRetry(delayMs?: number): void {
     if (this.ended()) return;
     this.failures++;
-    const delay = backoffMs(this.failures, this.random);
+    const delay = delayMs ?? backoffMs(this.failures, this.random);
     this.timers.clearTimeout(this.retryTimer);
     this.setStatus({ kind: "waiting", attempt: this.attempt, retryAt: this.now() + delay });
     this.retryTimer = this.timers.setTimeout(() => {

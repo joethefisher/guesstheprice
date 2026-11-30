@@ -9,6 +9,7 @@ import { REVEAL_MS } from "@/lib/open-house/protocol";
 import { closestHeadline, labelSpan, labelWidthPx, priceAxis, resultRows, revealStage, type ResultRow } from "@/lib/open-house/client/view-model";
 import { fmtShort } from "@/lib/open-house/client/format";
 import { Avatar, DeadlineBar } from "./parts";
+import { PillTab } from "./RoundView";
 import { Scoreboard } from "./Scoreboard";
 import { useNow } from "./useNow";
 
@@ -28,8 +29,15 @@ interface Props {
  * the actual price, each player's score and tier, the round's closest guess, then the updated
  * standings. A 10 s auto-advance bar; the host can skip. Everything here comes from the server's
  * `reveal` message: the client computes no score.
+ *
+ * A modal dialog: focus moves into it when it opens, and the page behind it is `inert` (the
+ * caller wraps it in <Inert>), so neither Tab nor a screen reader reaches the round underneath.
  */
 export function RevealView({ reveal, listing, total, players, you, offset, isHost, onNext }: Props) {
+  const panel = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    panel.current?.focus({ preventScroll: true });
+  }, []);
   const now = useNow(200);
   const auto = revealStage(reveal, offset, now);
   const [picked, setPicked] = useState<"round" | "standings" | null>(null);
@@ -42,31 +50,27 @@ export function RevealView({ reveal, listing, total, players, you, offset, isHos
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-ink-55" style={{ backdropFilter: "blur(14px) saturate(140%)" }}>
       <motion.div
+        ref={panel}
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby={`oh-reveal-${reveal.n}`}
+        tabIndex={-1}
         initial={{ opacity: 0, scale: 0.96 }}
         animate={{ opacity: 1, scale: 1 }}
         transition={{ duration: 0.36, ease: [0.32, 0.72, 0, 1] }}
-        className="grain relative overflow-hidden bg-paper rounded-7 w-full max-w-default mx-3 md:mx-6 shadow-modal max-h-[92dvh] flex flex-col"
+        className="grain relative overflow-hidden bg-paper rounded-7 w-full max-w-default mx-3 md:mx-6 shadow-modal max-h-[92dvh] flex flex-col focus:outline-none"
         data-testid="reveal"
         data-stage={stage}
       >
-        <div className="flex items-center justify-between gap-3 px-5 md:px-10 pt-5 md:pt-8">
-          <div className="text-sm text-ink-mute tnum">
-            House {reveal.n} of {total}
-          </div>
+        <div className="flex items-center justify-between gap-3 px-5 md:px-10 pt-3.5 md:pt-6">
+          <h2 id={`oh-reveal-${reveal.n}`} className="text-sm font-normal text-ink-mute tnum m-0">
+            House {reveal.n} of {total}<span className="sr-only">: the reveal</span>
+          </h2>
           <div className="flex gap-1" role="tablist" aria-label="Reveal">
             {(["round", "standings"] as const).map((s) => (
-              <button
-                key={s}
-                type="button"
-                role="tab"
-                aria-selected={stage === s}
-                onClick={() => setPicked(s)}
-                className={`rounded-pill px-3.5 py-1.5 text-sm font-semibold cursor-pointer transition-colors duration-200 ${
-                  stage === s ? "bg-ink text-paper" : "bg-ink-06 text-ink-mute"
-                }`}
-              >
+              <PillTab key={s} selected={stage === s} onClick={() => setPicked(s)}>
                 {s === "round" ? "This house" : "Standings"}
-              </button>
+              </PillTab>
             ))}
           </div>
         </div>

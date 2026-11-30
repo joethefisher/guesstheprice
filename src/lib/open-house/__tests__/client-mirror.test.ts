@@ -4,8 +4,8 @@ import { describe, expect, it } from "vitest";
 import { createState, nextAlarm, reduce, type EngineEvent, type EngineState } from "../../../../live/src/engine";
 import { DealResponse, type FixtureHouse } from "../../../../live/src/dealer";
 import fixtures from "../../../../live/fixtures/listings.json";
-import { applyServerMsg, initialMirror, markGuessSent, pruneEmotes, type Mirror } from "@/lib/open-house/client/mirror";
-import type { ClientMsg, ServerMsg } from "@/lib/open-house/protocol";
+import { applyServerMsg, guessToResend, initialMirror, markGuessSent, pruneEmotes, type Mirror } from "@/lib/open-house/client/mirror";
+import { GUESS_GRACE_MS, type ClientMsg, type ServerMsg } from "@/lib/open-house/protocol";
 
 const HOUSES = fixtures as FixtureHouse[];
 const T0 = Date.UTC(2026, 10, 30, 20, 0, 0);
@@ -70,6 +70,16 @@ class Game {
   }
   m(conn: string): Mirror {
     return this.mirrors.get(conn)!;
+  }
+  /** A reconnect of the SAME tab: the mirror is kept (unlike a reload), on a new connection. */
+  reconnect(from: string, to: string, key: string, name: string) {
+    this.mirrors.set(to, this.m(from));
+    this.mirrors.delete(from);
+    this.dispatch({ type: "connect", conn: to, key, name, signedIn: false, creator: key === "a:host", newId: `id_${to}` });
+  }
+  /** The client marks a guess sent, but the socket died before the server read it. */
+  lostGuess(conn: string, n: number, value: number) {
+    this.mirrors.set(conn, markGuessSent(this.m(conn), n, value));
   }
   /** The client's local guess intent + the message it sends. */
   guess(conn: string, n: number, value: number) {
@@ -219,5 +229,72 @@ describe("mirror ← real engine", () => {
     g.send("c1", { type: "make_host", playerId: "id_c2" });
     expect(g.m("c2").hostId).toBe("id_c2");
     expect(g.m("c1").players.find((p) => p.id === "id_c2")!.isHost).toBe(true);
+  });
+
+  it("PR #21 BLOCKER: a guess lost in a dying socket survives the reconnect's welcome and is resent once", () => {
+    const g = startedGame();
+    g.lostGuess("c2", 1, 610_000);
+    expect(g.m("c2").pendingGuess).toEqual({ n: 1, value: 610_000 });
+    g.drop("c2");
+    g.advance(2_000);
+    g.reconnect("c2", "c2b", "a:gus", "Gus");
+    const m = g.m("c2b");
+    expect(m.welcomes).toBe(2);
+    expect(m.round!.myGuess).toBeNull(); // the server never got it
+    expect(m.pendingGuess).toEqual({ n: 1, value: 610_000 }); // still "Locking in…"
+    expect(guessToResend(m)).toEqual({ n: 1, value: 610_000 });
+    // the hook sends it again; the server locks it
+    g.send("c2b", { type: "guess", n: 1, value: 610_000 });
+    expect(g.m("c2b").round!.myGuess).toBe(610_000);
+    expect(g.m("c2b").pendingGuess).toBeNull();
+    expect(guessToResend(g.m("c2b"))).toBeNull();
+    expect(g.m("c1").round!.lockedIds).toContain("id_c2");
+  });
+
+  it("the guess DID land (only the `locked` was lost): the welcome confirms it, nothing to resend", () => {
+    const g = startedGame();
+    g.lostGuess("c2", 1, 610_000);
+    g.send("c2", { type: "guess", n: 1, value: 610_000 });
+    // pretend the `locked` frame never arrived: put the pending guess back
+    g.mirrors.set("c2", { ...g.m("c2"), pendingGuess: { n: 1, value: 610_000 }, round: { ...g.m("c2").round!, myGuess: null } });
+    g.drop("c2");
+    g.reconnect("c2", "c2b", "a:gus", "Gus");
+    expect(g.m("c2b").round!.myGuess).toBe(610_000);
+    expect(g.m("c2b").pendingGuess).toBeNull();
+    expect(guessToResend(g.m("c2b"))).toBeNull();
+  });
+
+  it("back after the round closed: the pending guess is cleared, not resent", () => {
+    const g = startedGame();
+    g.lostGuess("c2", 1, 610_000);
+    g.drop("c2");
+    g.advance(45_000 + GUESS_GRACE_MS + 100); // the timer reveals round 1
+    g.reconnect("c2", "c2b", "a:gus", "Gus");
+    expect(g.m("c2b").phase).toBe("reveal");
+    expect(g.m("c2b").pendingGuess).toBeNull();
+    expect(guessToResend(g.m("c2b"))).toBeNull();
+  });
+
+  it("a snapshot past endsAt + the guess grace clears the pending guess (by the server's clock)", () => {
+    const g = startedGame();
+    g.lostGuess("c2", 1, 610_000);
+    const m = g.m("c2");
+    const endsAt = m.round!.endsAt!;
+    const snap = (serverNow: number): ServerMsg => ({
+      type: "snapshot",
+      phase: "round",
+      code: "K7Q4XM",
+      settings: m.settings,
+      players: m.players,
+      hostId: m.hostId,
+      standings: [],
+      serverNow,
+      round: { n: 1, total: 3, listing: m.round!.listing, endsAt, lockedIds: [], myGuess: null },
+    });
+    expect(applyServerMsg(m, snap(endsAt + GUESS_GRACE_MS), g.now).pendingGuess).toEqual({ n: 1, value: 610_000 });
+    expect(applyServerMsg(m, snap(endsAt + GUESS_GRACE_MS + 1), g.now).pendingGuess).toBeNull();
+    // a different round: cleared too
+    const other = snap(endsAt - 1_000) as Extract<ServerMsg, { type: "snapshot" }>;
+    expect(applyServerMsg(m, { ...other, round: { ...other.round!, n: 2 } }, g.now).pendingGuess).toBeNull();
   });
 });

@@ -8,6 +8,11 @@
  * way an answer enters this state is a `reveal` (or `final`) message from the server.
  * The player's own locked guess is only kept once the server confirms it (`locked` for me,
  * or `round.myGuess` in a snapshot), never on send.
+ *
+ * A guess sent into a socket that died before the server read it survives the reconnect's
+ * `welcome` as `pendingGuess` while the round is still open and the server has no guess for me;
+ * `guessToResend` names it and useOpenHouse sends it again (the server keeps the first guess and
+ * answers a second with `already_locked`, so a resend is safe). Otherwise the welcome clears it.
  */
 import type {
   EmoteId,
@@ -22,7 +27,7 @@ import type {
   Snapshot,
   Standing,
 } from "@/lib/open-house/protocol";
-import { DEFAULT_SETTINGS } from "@/lib/open-house/protocol";
+import { DEFAULT_SETTINGS, GUESS_GRACE_MS } from "@/lib/open-house/protocol";
 
 export interface MirrorRound {
   n: number;
@@ -64,8 +69,13 @@ export interface Mirror {
   reveal: RevealMsg | null;
   final: FinalMsg | null;
   standings: Standing[];
-  /** A guess sent and not yet confirmed or refused. Cleared by `locked`(me) or an error. */
+  /**
+   * A guess sent and not yet confirmed or refused. Cleared by `locked`(me), an error, or a
+   * snapshot whose round can't take it any more; kept across a reconnect's welcome otherwise.
+   */
   pendingGuess: { n: number; value: number } | null;
+  /** `welcome` messages applied (one per (re)connect): the resend effect keys on it. */
+  welcomes: number;
   lastError: { code: ErrorCode; message: string; seq: number } | null;
   emotes: EmoteEvent[];
   /** Bumped on every applied message (cheap change detection for tests and effects). */
@@ -87,6 +97,7 @@ export function initialMirror(code: string | null = null): Mirror {
     final: null,
     standings: [],
     pendingGuess: null,
+    welcomes: 0,
     lastError: null,
     emotes: [],
     seq: 0,
@@ -128,15 +139,40 @@ function applySnapshot(s: Mirror, snap: Snapshot): Mirror {
     reveal: snap.phase === "reveal" ? (snap.lastReveal ?? null) : null,
     final: snap.phase === "final" ? (snap.final ?? null) : null,
     standings: snap.standings,
-    pendingGuess: round && s.pendingGuess && s.pendingGuess.n === round.n && round.myGuess === null ? s.pendingGuess : null,
+    pendingGuess: keepPending(s.pendingGuess, round, s.you, snap.serverNow),
   };
+}
+
+/**
+ * Does a pending guess survive a snapshot? Only for the same round, still open (by the server's
+ * clock, with the server's guess grace), with no guess of mine on the server yet.
+ */
+function keepPending(
+  pending: Mirror["pendingGuess"],
+  round: MirrorRound | null,
+  you: string | null,
+  serverNow: number,
+): Mirror["pendingGuess"] {
+  if (!pending || !round || pending.n !== round.n) return null;
+  if (round.myGuess !== null || (you !== null && round.lockedIds.includes(you))) return null;
+  if (round.endsAt !== null && serverNow > round.endsAt + GUESS_GRACE_MS) return null;
+  return pending;
+}
+
+/**
+ * The guess to send again right after a (re)connect's welcome: the pending one, if the welcome
+ * kept it (see keepPending). Null otherwise.
+ */
+export function guessToResend(s: Mirror): { n: number; value: number } | null {
+  if (s.phase !== "round" || !s.round || !s.pendingGuess || s.pendingGuess.n !== s.round.n) return null;
+  return s.pendingGuess;
 }
 
 export function applyServerMsg(prev: Mirror, msg: ServerMsg, now: number): Mirror {
   let s: Mirror = { ...prev, seq: prev.seq + 1 };
   switch (msg.type) {
     case "welcome":
-      s = applySnapshot({ ...s, you: msg.you }, msg.snapshot);
+      s = applySnapshot({ ...s, you: msg.you, welcomes: s.welcomes + 1 }, msg.snapshot);
       break;
     case "snapshot":
       s = applySnapshot(s, msg);

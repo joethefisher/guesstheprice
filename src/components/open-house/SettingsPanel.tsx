@@ -163,6 +163,7 @@ function Stepper({
 
 function Switch({ label, on, editable, onToggle }: { label: string; on: boolean; editable: boolean; onToggle: () => void }) {
   if (!editable) return <span className="font-semibold text-md text-ink">{on ? "On" : "Off"}</span>;
+  // The button is the 52x44 hit area; the 52x30 track inside is the look.
   return (
     <button
       type="button"
@@ -170,11 +171,17 @@ function Switch({ label, on, editable, onToggle }: { label: string; on: boolean;
       aria-checked={on}
       aria-label={label}
       onClick={onToggle}
-      className={`relative w-[52px] h-[30px] rounded-pill transition-colors duration-200 cursor-pointer ${on ? "bg-ink" : "bg-ink-12"}`}
+      className="group relative w-[52px] h-11 grid place-items-center cursor-pointer rounded-pill focus-visible:outline-none"
     >
       <span
-        className={`absolute top-[3px] w-6 h-6 rounded-pill bg-paper shadow-icon-sm transition-[left] duration-200 ${on ? "left-[25px]" : "left-[3px]"}`}
-      />
+        className={`relative block w-[52px] h-[30px] rounded-pill transition-colors duration-200 group-focus-visible:outline group-focus-visible:outline-[3px] group-focus-visible:outline-ink group-focus-visible:outline-offset-2 ${
+          on ? "bg-ink" : "bg-ink-12"
+        }`}
+      >
+        <span
+          className={`absolute top-[3px] w-6 h-6 rounded-pill bg-paper shadow-icon-sm transition-[left] duration-200 ${on ? "left-[25px]" : "left-[3px]"}`}
+        />
+      </span>
     </button>
   );
 }

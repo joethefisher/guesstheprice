@@ -11,11 +11,13 @@ afterEach(() => {
 
 vi.mock("framer-motion", async () => {
   const React = await import("react");
-  const strip = (Tag: string) => (props: Record<string, unknown>) => {
-    // eslint-disable-next-line @typescript-eslint/no-unused-vars
-    const { initial, animate, exit, transition, ...rest } = props;
-    return React.createElement(Tag, rest);
-  };
+  // forwardRef: the reveal dialog takes a ref (focus moves into it).
+  const strip = (Tag: string) =>
+    React.forwardRef((props: Record<string, unknown>, ref) => {
+      // eslint-disable-next-line @typescript-eslint/no-unused-vars
+      const { initial, animate, exit, transition, ...rest } = props;
+      return React.createElement(Tag, { ...rest, ref });
+    });
   return {
     motion: new Proxy({} as Record<string, unknown>, { get: (_t, tag: string) => strip(tag) }),
     AnimatePresence: ({ children }: { children: React.ReactNode }) => children,
@@ -27,6 +29,8 @@ import { Lobby } from "@/components/open-house/Lobby";
 import { RoundView } from "@/components/open-house/RoundView";
 import { RevealView } from "@/components/open-house/RevealView";
 import { FinalView } from "@/components/open-house/FinalView";
+import { Inert } from "@/components/open-house/parts";
+import { timeAnnouncement } from "@/components/open-house/RoundView";
 
 const P = (id: string, name: string, extra: Partial<PublicPlayer> = {}): PublicPlayer => ({
   id,
@@ -149,6 +153,42 @@ describe("RoundView", () => {
     expect(onRevealNow).toHaveBeenCalled();
   });
 
+  it("PR #21 a11y: the clock isn't a chatty role=timer; a live region speaks once at 10 s and once at time's up", () => {
+    expect([null, 45, 11].map(timeAnnouncement)).toEqual(["", "", ""]);
+    expect([10, 7, 1].map(timeAnnouncement)).toEqual(["10 seconds left", "10 seconds left", "10 seconds left"]);
+    expect(timeAnnouncement(0)).toBe("Time's up");
+    vi.useFakeTimers();
+    vi.setSystemTime(100_000);
+    render(<RoundView round={round({ endsAt: 115_000 })} players={inGame} you="b" offset={0} isHost={false} pending={false} onLock={() => {}} onRevealNow={() => {}} onExit={() => {}} />);
+    expect(screen.queryByRole("timer")).toBeNull();
+    const live = screen.getByTestId("time-announcer");
+    expect(live).toHaveAttribute("aria-live", "assertive");
+    expect(live).toHaveTextContent(/^$/);
+    act(() => {
+      vi.advanceTimersByTime(5_000);
+    });
+    expect(live).toHaveTextContent("10 seconds left");
+    act(() => {
+      vi.advanceTimersByTime(4_000);
+    });
+    expect(live).toHaveTextContent("10 seconds left"); // unchanged: not re-announced every second
+    act(() => {
+      vi.advanceTimersByTime(6_500);
+    });
+    expect(live).toHaveTextContent("Time's up");
+    expect(screen.getByTestId("lock-in")).toHaveTextContent("Time's up");
+  });
+
+  it("PR #21: on a phone, the lock strip and Lock it in live in the fixed bottom bar (static on desktop)", () => {
+    render(<RoundView round={round({ endsAt: Date.now() + 30_000 })} players={inGame} you="b" offset={0} isHost={false} pending={false} onLock={() => {}} onRevealNow={() => {}} onExit={() => {}} />);
+    const bar = screen.getByTestId("round-actions");
+    expect(bar.className).toMatch(/(^| )fixed( |$)/);
+    expect(bar.className).toContain("md:static");
+    expect(bar.className).toContain("pb-safe-plus");
+    expect(within(bar).getByTestId("lock-in")).toBeInTheDocument();
+    expect(within(bar).getByTestId("lock-strip")).toBeInTheDocument();
+  });
+
   it("a late joiner watches this round", () => {
     const late = [...inGame, P("d", "Dee", { joinedRound: 3 })];
     render(<RoundView round={round()} players={late} you="d" offset={0} isHost={false} pending={false} onLock={() => {}} onRevealNow={() => {}} onExit={() => {}} />);
@@ -196,6 +236,27 @@ describe("RevealView", () => {
     expect(onNext).toHaveBeenCalled();
     rerender(<RevealView reveal={r} listing={listing} total={5} players={inGame} you="b" offset={0} isHost={false} onNext={onNext} />);
     expect(screen.queryByTestId("next")).toBeNull();
+  });
+
+  it("PR #21 a11y: a labelled modal dialog that takes focus when it opens", () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(reveal.nextAt - 9_000);
+    render(<RevealView reveal={reveal} listing={listing} total={5} players={inGame} you="b" offset={0} isHost={false} onNext={() => {}} />);
+    const dialog = screen.getByRole("dialog", { name: "House 2 of 5: the reveal" });
+    expect(dialog).toHaveAttribute("aria-modal", "true");
+    expect(dialog).toBe(screen.getByTestId("reveal"));
+    expect(document.activeElement).toBe(dialog);
+  });
+
+  it("PR #21 a11y: the round behind the reveal is inert (not just aria-hidden)", () => {
+    render(
+      <Inert>
+        <button type="button">Lock it in</button>
+      </Inert>,
+    );
+    const bg = screen.getByTestId("inert-background");
+    expect(bg).toHaveAttribute("inert");
+    expect(bg).not.toHaveAttribute("aria-hidden");
   });
 
   it("switches to the standings for the last seconds", () => {

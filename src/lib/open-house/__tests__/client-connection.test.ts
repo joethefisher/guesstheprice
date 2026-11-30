@@ -3,6 +3,8 @@ import {
   BACKOFF_MAX_MS,
   LIVENESS_MS,
   OpenHouseConnection,
+  PROBE_TIMEOUT_MS,
+  RATE_LIMITED_RETRY_MS,
   TicketError,
   backoffMs,
   type ConnStatus,
@@ -59,7 +61,7 @@ const snapshot = (serverNow: number) => ({
 });
 const welcome = (serverNow: number, you = "p1"): ServerMsg => ({ type: "welcome", v: 1, you, serverNow, snapshot: snapshot(serverNow) });
 
-function setup(opts: { ticket?: () => Promise<Ticket> } = {}) {
+function setup(opts: { ticket?: () => Promise<Ticket>; random?: () => number } = {}) {
   let n = 0;
   const fetchTicket = vi.fn(opts.ticket ?? (async () => ({ token: `tok${++n}`, wsUrl: "ws://live.test/parties/open-house/K7Q4XM", expiresAt: Date.now() + 600_000 })));
   const statuses: ConnStatus[] = [];
@@ -71,7 +73,7 @@ function setup(opts: { ticket?: () => Promise<Ticket> } = {}) {
     onStatus: (s) => statuses.push(s),
     onClock: (o) => clock.push(o),
     createSocket: (url) => new FakeWs(url),
-    random: () => 0.5,
+    random: opts.random ?? (() => 0.5),
   });
   return { conn, fetchTicket, statuses, messages, clock, last: () => FakeWs.all[FakeWs.all.length - 1] };
 }
@@ -243,9 +245,14 @@ describe("OpenHouseConnection", () => {
     });
     t.conn.start();
     await flush();
-    expect(t.statuses.at(-1)?.kind).toBe("waiting");
-    vi.advanceTimersByTime(BACKOFF_MAX_MS);
+    const w = t.statuses.at(-1) as Extract<ConnStatus, { kind: "waiting" }>;
+    expect(w.kind).toBe("waiting");
+    // a 429 waits the rate-limit delay (retrying a rate limit every 3 s only extends it)
+    expect(w.retryAt - Date.now()).toBe(RATE_LIMITED_RETRY_MS);
+    vi.advanceTimersByTime(RATE_LIMITED_RETRY_MS);
     await flush();
+    expect(calls).toBe(2);
+    // a network failure: the normal backoff
     vi.advanceTimersByTime(BACKOFF_MAX_MS);
     await flush();
     expect(calls).toBe(3);
@@ -303,5 +310,151 @@ describe("OpenHouseConnection", () => {
     t.last().recv("not json");
     t.last().recv(JSON.stringify({ type: "from_the_future", x: 1 }));
     expect(t.messages).toEqual([]);
+  });
+
+  describe("PR #21 review: reconnect inside the server's 10 s resume grace", () => {
+    it("backoff schedule: 0.5 s, 1, 2, then 2.4 s, ±25 % jitter, never above 3 s (jitter included)", () => {
+      const mid = [1, 2, 3, 4, 5, 6, 10, 50].map((a) => backoffMs(a, () => 0.5));
+      expect(mid).toEqual([500, 1_000, 2_000, 2_400, 2_400, 2_400, 2_400, 2_400]);
+      for (let a = 1; a <= 60; a++) {
+        for (const r of [0, 0.25, 0.5, 0.75, 0.999999]) {
+          const d = backoffMs(a, () => r);
+          expect(d).toBeLessThanOrEqual(BACKOFF_MAX_MS);
+          expect(d).toBeGreaterThanOrEqual(375);
+        }
+      }
+      expect(BACKOFF_MAX_MS).toBe(3_000);
+      // PR #20's client contract (live/src/protocol.ts): RECONNECT_MAX_DELAY_MS = 4 s, RESUME_GRACE_MS = 10 s,
+      // RECONNECT_HANDSHAKE_MS = 1.5 s. Two worst-case waits and a handshake land inside the grace.
+      expect(BACKOFF_MAX_MS).toBeLessThanOrEqual(4_000);
+      expect(2 * BACKOFF_MAX_MS + 1_500).toBeLessThan(10_000);
+    });
+
+    it("a 12 s outage: every retry is ≤ 3 s apart, and the first after the network returns lands within 3 s", async () => {
+      let down = true;
+      const t = setup({ random: () => 0.999999 }); // worst-case jitter every time
+      t.conn.start();
+      await flush();
+      t.last().open();
+      t.last().recv(welcome(Date.now()));
+      const cut = Date.now();
+      t.last().serverClose(1006);
+      const attempts: number[] = [];
+      const onNewSocket = () => {
+        attempts.push(Date.now() - cut);
+        if (down) t.last().serverClose(1006);
+        else {
+          t.last().open();
+          t.last().recv(welcome(Date.now()));
+        }
+      };
+      let seen = FakeWs.all.length;
+      for (let ms = 0; ms < 20_000 && t.conn.current.kind !== "open"; ms += 50) {
+        if (Date.now() - cut >= 12_000) down = false;
+        vi.advanceTimersByTime(50);
+        await flush();
+        if (FakeWs.all.length > seen) {
+          seen = FakeWs.all.length;
+          onNewSocket();
+        }
+      }
+      expect(t.conn.current.kind).toBe("open");
+      expect(attempts.length).toBeGreaterThanOrEqual(6); // 0.5 + 1 + 2 + 3 x 3 s: 6+ tries in 12 s
+      const gaps = attempts.map((a, i) => a - (i === 0 ? 0 : attempts[i - 1]));
+      expect(Math.max(...gaps)).toBeLessThanOrEqual(BACKOFF_MAX_MS + 50);
+      expect(attempts.at(-1)! - 12_000).toBeLessThanOrEqual(BACKOFF_MAX_MS + 50);
+    });
+
+    it("a 4029 (rate-limited socket) still retries within the cap", async () => {
+      const t = setup({ random: () => 0.999999 });
+      t.conn.start();
+      await flush();
+      t.last().open();
+      t.last().recv(welcome(Date.now()));
+      t.last().serverClose(CLOSE.rateLimited);
+      const w = t.statuses.at(-1) as Extract<ConnStatus, { kind: "waiting" }>;
+      expect(w.retryAt - Date.now()).toBeLessThanOrEqual(BACKOFF_MAX_MS);
+    });
+  });
+
+  describe("PR #21 review: half-open sockets (probe)", () => {
+    async function openConn() {
+      const t = setup();
+      t.conn.start();
+      await flush();
+      const ws = t.last();
+      ws.open();
+      ws.recv(welcome(Date.now()));
+      vi.advanceTimersByTime(3_500); // past the second clock ping
+      ws.sent = [];
+      return { t, ws };
+    }
+    const pings = (ws: FakeWs) => ws.json().filter((m) => m.type === "ping");
+
+    it("probe(): no pong within PROBE_TIMEOUT_MS → drop the socket and reconnect at once with a fresh ticket", async () => {
+      const { t, ws } = await openConn();
+      t.conn.probe();
+      expect(pings(ws)).toHaveLength(1);
+      vi.advanceTimersByTime(PROBE_TIMEOUT_MS - 1);
+      expect(ws.closedWith).toBeNull();
+      vi.advanceTimersByTime(1);
+      expect(ws.closedWith).not.toBeNull();
+      await flush();
+      expect(t.fetchTicket).toHaveBeenCalledTimes(2);
+      expect(t.last()).not.toBe(ws);
+      expect(t.last().url).toContain("token=tok2");
+    });
+
+    it("probe(): a pong for the probe's ping keeps the socket", async () => {
+      const { t, ws } = await openConn();
+      t.conn.probe();
+      const ping = pings(ws)[0];
+      vi.advanceTimersByTime(300);
+      ws.recv({ type: "pong", t: ping.t as number, serverNow: Date.now() });
+      vi.advanceTimersByTime(PROBE_TIMEOUT_MS * 2);
+      expect(ws.closedWith).toBeNull();
+      expect(t.fetchTicket).toHaveBeenCalledTimes(1);
+      expect(t.conn.current).toEqual({ kind: "open" });
+    });
+
+    it("probe(): other frames (or an older ping's pong) don't count, only a round trip does", async () => {
+      const { t, ws } = await openConn();
+      const old = Date.now() - 10_000;
+      vi.advanceTimersByTime(10);
+      t.conn.probe();
+      ws.recv(HEARTBEAT);
+      ws.recv({ type: "pong", t: old, serverNow: Date.now() });
+      vi.advanceTimersByTime(PROBE_TIMEOUT_MS);
+      expect(ws.closedWith).not.toBeNull();
+    });
+
+    it("probe() while one is running doesn't restart it; while waiting it reconnects now; while connecting it does nothing", async () => {
+      const { t, ws } = await openConn();
+      t.conn.probe();
+      vi.advanceTimersByTime(PROBE_TIMEOUT_MS - 500);
+      t.conn.probe();
+      expect(pings(ws)).toHaveLength(1);
+      vi.advanceTimersByTime(500);
+      expect(ws.closedWith).not.toBeNull(); // the first probe's deadline held
+      await flush();
+      expect(t.conn.current.kind).toBe("connecting");
+      t.conn.probe(); // connecting: the connect is the probe
+      expect(t.fetchTicket).toHaveBeenCalledTimes(2);
+      t.last().serverClose(1006);
+      expect(t.conn.current.kind).toBe("waiting");
+      t.conn.probe(); // waiting: skip the backoff
+      await flush();
+      expect(t.fetchTicket).toHaveBeenCalledTimes(3);
+    });
+
+    it("a socket closed normally clears the probe (no stray reconnect later)", async () => {
+      const { t, ws } = await openConn();
+      t.conn.probe();
+      t.conn.stop();
+      vi.advanceTimersByTime(PROBE_TIMEOUT_MS * 2);
+      await flush();
+      expect(t.fetchTicket).toHaveBeenCalledTimes(1);
+      expect(ws.closedWith).not.toBeNull();
+    });
   });
 });
