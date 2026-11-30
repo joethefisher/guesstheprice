@@ -194,7 +194,8 @@ export async function persistOpenHouseResults(
   return { status: 200, body: { ok: true, duplicate: !written, games: written ? games.length : 0 } };
 }
 
-const StatusBody = z.object({
+/** Exported for the worker contract test: its status enum must equal live/src/dealer.ts StatusPayload. */
+export const StatusBody = z.object({
   code: z.string().max(16),
   status: z.enum(["lobby", "playing", "finished", "expired"]),
   at: z.number(),

@@ -1,6 +1,6 @@
 /**
  * Open House public routes (spec §8): create, preview, ticket. Flag gating (off / staff / on),
- * identity (session vs gtp_pid), name rules, tickets (one-time jti, 10 min), and that no
+ * identity (session vs gtp_pid), name rules, tickets (signed, 10 min, unique jti; single-use is P2, #19), and that no
  * browser-facing response ever carries an answer.
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
@@ -171,7 +171,7 @@ describe("POST /api/open-house/[code]/ticket", () => {
     expect(JSON.parse(Buffer.from(body.token.split(".")[0], "base64url").toString())).toEqual({ alg: "HS256", typ: "JWT" });
   });
 
-  it("every ticket has a fresh jti (one-time use: the worker spends it on first connect)", async () => {
+  it("every ticket has a fresh jti (for P2 single-use, #19; today only signature + 10 min TTL)", async () => {
     const jtis = new Set<string>();
     for (let i = 0; i < 20; i++) jtis.add(jwtClaims((await (await ticket(code, { name: "Bo" }, pidCookie())).json()).token).jti as string);
     expect(jtis.size).toBe(20);

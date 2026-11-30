@@ -65,12 +65,26 @@ describe("open-house sweep cron", () => {
     expect((await store.activeListings(["lst_001"])).has("lst_001")).toBe(true);
   });
 
-  it("auth: wrong or missing bearer 401; dark (flag off or no CRON_SECRET) 404", async () => {
+  it("auth: wrong or missing bearer 401; no CRON_SECRET 404", async () => {
     expect((await call(null)).status).toBe(401);
     expect((await call("Bearer nope")).status).toBe(401);
-    stubOpenHouseEnv({ CRON_SECRET: CRON, FEATURE_OPEN_HOUSE: undefined });
-    expect((await call()).status).toBe(404);
     stubOpenHouseEnv({ CRON_SECRET: undefined });
     expect((await call()).status).toBe(404);
+    expect((await call("Bearer ")).status).toBe(404);
+  });
+
+  it("dark: an authenticated run is a 200 skip that touches nothing; the bearer is still checked first", async () => {
+    await seedDeal("OLDSTG", "staging", 2 * DAY, ["lst_001"]);
+    stubOpenHouseEnv({ CRON_SECRET: CRON, FEATURE_OPEN_HOUSE: undefined });
+    h.deps = new Proxy({}, { get: () => { throw new Error("deps touched while dark"); } });
+
+    const res = await call();
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual({ skipped: "feature_off" });
+    expect(res.headers.get("cache-control")).toBe("no-store");
+    expect([...f.openHouses.keys()]).toEqual(["OLDSTG"]);
+
+    expect((await call(null)).status).toBe(401);
+    expect((await call("Bearer nope")).status).toBe(401);
   });
 });

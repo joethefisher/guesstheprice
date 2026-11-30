@@ -4,8 +4,15 @@
  * pick, not a recomputation (`hash % count` moves whenever the eligible count changes, e.g.
  * after the weekly ingest, while the cached pick stays put for the day).
  *
- * Moved verbatim from src/app/api/daily/route.ts (same key parts and body, so behaviour and
- * cache entries are unchanged).
+ * Moved from src/app/api/daily/route.ts with the same key parts and body, so the pick is the
+ * same function. The cache ENTRY is not: unstable_cache keys on the key parts plus the compiled
+ * callback's source, and the move changes that source, so the deploy that ships this file starts
+ * a fresh entry and recomputes today's house (if the eligible count moved since the cached pick,
+ * players get a different house mid-day). Merge gate B: deploy just after 00:00 ET.
+ *
+ * This is the ONLY cache around the daily. route.ts must not wrap it again (asserted in
+ * src/app/api/daily/__tests__/route.test.ts): a second unstable_cache gets a second key, and the
+ * deal could then exclude a different house from the one players are served.
  */
 import { unstable_cache } from "next/cache";
 import { hashDateString, getDailyNumber } from "@/lib/daily/service";

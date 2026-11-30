@@ -7,12 +7,12 @@
  *  - pk is the playerKey ("u:<userId>" | "a:<gtp_pid>"). Server-to-server only: the worker never
  *    broadcasts it; peers see a random per-game playerId.
  *  - exp − iat = 10 min, the worker's maximum.
- *  - jti: 128 random bits, unique per ticket. ONE-TIME USE: a ticket is spent by the first socket
- *    that presents it. The worker's TicketClaims schema strips unknown keys, so adding jti is
- *    backwards compatible; enforcing it is the `JtiLedger` below, kept by the Durable Object
- *    (wired in P2, live README "Known gaps": "a jti the DO keeps single-use"). A ticket is
- *    bound to one code, so only that one object can ever see it, and a per-object ledger is
- *    complete.
+ *  - jti: 128 random bits, unique per ticket. NOT ENFORCED YET: today a ticket is signed and
+ *    expires after 10 min, but it replays within that window (the worker's TicketClaims schema
+ *    strips jti, and nothing calls the `JtiLedger` below). Single-use, the Durable Object
+ *    spending each jti on first use, lands in P2 (issue #19; live README "Known gaps"). A ticket
+ *    is bound to one code, so only that one object can ever see it, and a per-object ledger will
+ *    be complete.
  *
  * Node runtime only (node:crypto).
  */
@@ -69,10 +69,11 @@ export function mintTicket(
 }
 
 /**
- * Single-use ledger for ticket ids, for the Durable Object that owns one code. `use` returns
- * false for a jti it has already seen (a replayed ticket) and records it otherwise. Entries are
- * kept until the ticket's own `exp` (after that the signature check refuses it anyway), so the
- * ledger never holds more than ~10 minutes of joins. Plain JSON, so it fits DO storage.
+ * Single-use ledger for ticket ids, for the Durable Object that owns one code (not wired yet:
+ * P2, issue #19). `use` returns false for a jti it has already seen (a replayed ticket) and
+ * records it otherwise. Entries are kept until the ticket's own `exp` (after that the signature
+ * check refuses it anyway), so the ledger never holds more than ~10 minutes of joins. Plain JSON,
+ * so it fits DO storage.
  */
 export class JtiLedger {
   private seen: Map<string, number>;

@@ -16,8 +16,10 @@ const Body = z.object({ name: z.string().max(64).optional() }).strict();
 /**
  * POST /api/open-house/[code]/ticket: a join ticket for the live worker (spec §6, §8).
  * Body `{ name? }` → `{ token, wsUrl, expiresAt }`. The token is an HS256 JWT bound to
- * {code, playerKey}, valid 10 min, with a unique jti: ONE-TIME USE (the first socket spends
- * it; the client fetches a fresh ticket before every (re)connect, spec §10).
+ * {code, playerKey}, signed, valid 10 min, with a unique jti. NOT single-use yet: the worker
+ * checks signature, code and expiry only, so a ticket replays until it expires. Single-use (the
+ * Durable Object spending the jti) lands in P2, issue #19. The client still fetches a fresh
+ * ticket before every (re)connect (spec §10), so enforcing it later changes nothing client-side.
  * Anonymous players must send a name; signed-in players default to their username.
  * Limit: 20 / min / IP (middleware). 404 while FEATURE_OPEN_HOUSE is off.
  */

@@ -27,16 +27,21 @@ All three rehearsed (step 4 of `scripts/rehearse-open-house-migration.sh`).
 Game.openHouseGameId does not exist`, which breaks freeplay. The reverse order is safe: pre-P1 code
 ignores the new tables and column.
 
-Merging changes nothing visible: with `FEATURE_OPEN_HOUSE` unset every new route 404s and
+Merging changes nothing visible: with `FEATURE_OPEN_HOUSE` unset every new route 404s (the sweep
+cron answers its authenticated daily run with a 200 skip) and
 `/api/score` + `/api/saved` make no extra call.
 
 **Merge just after midnight ET.** P1 moves `/api/daily`'s cached getter into
-`src/lib/daily/legacy-daily.ts` (verbatim, same key parts). `unstable_cache` keys include the
-compiled function text, so this deploy can miss the cache once; a mid-day recompute moves today's
-daily house if the eligible count changed since the morning (the existing rule in that file).
+`src/lib/daily/legacy-daily.ts` (same key parts and body). `unstable_cache` keys include the
+compiled function text, so this deploy DOES change the key (measured on a production build:
+`24f0d7a9…` on main, `1f1ce787…` on this branch) and recomputes today's house; a mid-day recompute
+moves today's daily house if the eligible count changed since the morning (the existing rule in
+that file).
 
 **New cron** (`vercel.json`): `GET /api/cron/open-house-sweep` daily at 09:00 UTC, authorized by
-the existing `CRON_SECRET`. It 404s while the flag is off. When on, it deletes Open House rows
+the existing `CRON_SECRET` (checked first: 401 on a bad bearer, 404 if unset). While the flag is
+off an authenticated run is a 200 `{"skipped":"feature_off"}` that touches no DB or Redis, so the
+daily cron doesn't log failures while dark. When on, it deletes Open House rows
 made by preview deployments (`settings.env = "staging"`) once they are 24 h old and releases their
 `oh:active` claims (spec §9.8: previews share this DB; the staging worker never posts results or
 status). Two crons, both once a day: within every Vercel plan's cron limits.

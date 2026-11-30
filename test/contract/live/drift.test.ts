@@ -2,9 +2,10 @@
  * Keeps the vendored worker files honest:
  *  - src/lib/open-house/{protocol,codes}.ts (the app's shared copies, spec §5) must equal the
  *    vendored worker files byte for byte;
- *  - once PR #14 lands `live/src/`, every vendored file must equal its live/src original, so a
- *    worker-side contract change fails here until the copies (and this app) are updated.
- * Refresh: scripts/sync-live-contract.sh <git-ref>.
+ *  - every vendored file must equal its live/src original (on main since #14; required, not
+ *    skipped, so deleting live/ can't turn the check off), so a worker-side contract change fails
+ *    here until the copies (and this app) are updated.
+ * Refresh: scripts/sync-live-contract.sh [git-ref].
  */
 import { existsSync, readFileSync } from "node:fs";
 import path from "node:path";
@@ -19,7 +20,11 @@ describe("vendored live contract", () => {
     expect(readFileSync(path.join(root, `src/lib/open-house/${f}.ts`), "utf8")).toBe(vendored(f));
   });
 
-  it.runIf(existsSync(LIVE)).each(["dealer", "ticket", "protocol", "codes"])("test/contract/live/%s.ts equals its live/src original", (f) => {
+  it("live/src exists (the worker is in this repo)", () => {
+    expect(existsSync(LIVE)).toBe(true);
+  });
+
+  it.each(["dealer", "ticket", "protocol", "codes"])("test/contract/live/%s.ts equals its live/src original", (f) => {
     expect(vendored(f)).toBe(readFileSync(path.join(LIVE, `${f}.ts`), "utf8"));
   });
 });

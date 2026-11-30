@@ -5,20 +5,25 @@
  *    signer, its request shapes, and its zod `DealResponse` parse of what the deal returns.
  *  - `verifyTicket` (ticket.ts) on tickets minted by POST /api/open-house/[code]/ticket.
  *
- * The files next to this test are verbatim copies of `live/src/*.ts` from PR #14
- * (feat/mp-live @ d8cb6fa); drift.test.ts keeps them equal to `live/src` once it lands, so a
- * contract change on either side fails CI here.
+ *  - The status enum: the app's StatusBody must equal the worker's StatusPayload union exactly,
+ *    and every member must round-trip through postStatus.
+ *
+ * The files next to this test are verbatim copies of `live/src/*.ts` (on main since #14);
+ * drift.test.ts keeps them equal to `live/src`, so a contract change on either side fails CI here.
  */
+import { readFileSync } from "node:fs";
 import { createServer, request as httpRequest, type IncomingMessage, type Server } from "node:http";
+import path from "node:path";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { NextRequest } from "next/server";
-import { DealerHttpError, HttpDealer, signInternal as workerSign, verifyInternalHmac, type DealRequest, type ResultsPayload } from "./dealer";
+import { DealerHttpError, HttpDealer, signInternal as workerSign, verifyInternalHmac, type DealRequest, type ResultsPayload, type StatusPayload } from "./dealer";
 import { verifyTicket } from "./ticket";
 import { DEFAULT_SETTINGS } from "./protocol";
 import { fakeRepo, type FakeRepo } from "../../open-house-fake";
 import { INTERNAL_SECRET, stubOpenHouseEnv, TOKEN_SECRET } from "../../open-house-harness";
 import { memoryStore } from "@/lib/open-house/store";
 import { signInternal as appSign, verifyInternalSignature } from "@/lib/open-house/internal-auth";
+import { StatusBody } from "@/lib/open-house/results";
 
 const h = vi.hoisted(() => ({ deps: null as unknown, session: null as null | { user: { id: string } } }));
 vi.mock("@/lib/open-house/deps", () => ({ openHouseDeps: () => h.deps }));
@@ -168,6 +173,40 @@ describe("HttpDealer → Next internal routes", () => {
     await expect(dealer({ now: () => Date.now() - 120_000 }).deal(dealReq())).rejects.toBeInstanceOf(DealerHttpError);
     stubOpenHouseEnv({ FEATURE_OPEN_HOUSE: undefined });
     await expect(dealer().deal(dealReq())).rejects.toMatchObject({ status: 404 });
+  });
+});
+
+/**
+ * The worker's status union, read from its source on main (live/src/dealer.ts `StatusPayload`;
+ * it's a TS type, not a zod schema, so there's no runtime value to import). drift.test.ts keeps
+ * the vendored dealer.ts equal to this file.
+ */
+function workerStatuses(): StatusPayload["status"][] {
+  const src = readFileSync(path.resolve(__dirname, "../../../live/src/dealer.ts"), "utf8");
+  const m = src.match(/export interface StatusPayload \{[^}]*?\bstatus:\s*([^;]+);/);
+  if (!m) throw new Error("StatusPayload.status not found in live/src/dealer.ts");
+  return m[1].split("|").map((t) => {
+    const lit = t.trim().match(/^"([a-z_]+)"$/);
+    if (!lit) throw new Error(`unexpected StatusPayload.status member: ${t.trim()}`);
+    return lit[1] as StatusPayload["status"];
+  });
+}
+
+describe("status enum: the app accepts exactly the worker's statuses", () => {
+  it("StatusBody.status equals live/src/dealer.ts StatusPayload.status, member for member", () => {
+    const worker = workerStatuses();
+    expect(worker).toEqual(["lobby", "playing", "finished", "expired"]); // the parse itself works
+    expect([...StatusBody.shape.status.options].sort()).toEqual([...worker].sort());
+  });
+
+  it("HttpDealer.postStatus: every worker status is accepted and persisted, in lifecycle order", async () => {
+    for (const status of workerStatuses()) {
+      await dealer().postStatus({ code: CODE, status, at: Date.now() });
+      expect(f.openHouses.get(CODE)!.status).toBe(status);
+    }
+    // expired is terminal: a late update is accepted (200) and ignored
+    await dealer().postStatus({ code: CODE, status: "playing", at: Date.now() - 5_000 });
+    expect(f.openHouses.get(CODE)!.status).toBe("expired");
   });
 });
 
