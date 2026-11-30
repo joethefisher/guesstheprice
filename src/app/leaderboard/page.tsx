@@ -129,7 +129,8 @@ interface Row {
 /**
  * The daylight board (B3, from B's departures table): a white card with
  * hairline rows. Top three ranks are small sign-red blocks with cream
- * numerals; everyone else plain ink. Score in small flap cells. Rows flip in
+ * numerals; everyone else plain ink. Score in md flap cells (20x32, 26px
+ * digits; the spec's 14x22 cells were unreadable). Rows flip in
  * from the top at a 40ms stagger. Your row gets a 4px ink bar and a "You" tag.
  */
 function Board({ rows, me, valueLabel }: { rows: Row[]; me: string | null; valueLabel: string }) {
@@ -161,7 +162,7 @@ function Board({ rows, me, valueLabel }: { rows: Row[]; me: string | null; value
                 </div>
                 <div className="text-xs font-medium text-muted">{e.sub}</div>
               </div>
-              <FlapBoard text={e.value.padStart(width, " ")} size="sm" label={`${valueLabel} ${e.value}`} />
+              <FlapBoard text={e.value.padStart(width, " ")} size="md" label={`${valueLabel} ${e.value}`} />
             </motion.li>
           );
         })}

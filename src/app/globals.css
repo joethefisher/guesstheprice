@@ -433,7 +433,9 @@ img { display: block; max-width: 100%; }
   display: grid;
   place-items: center;
 }
-/* The 1px split line across the middle */
+/* The 1px split line across the middle. Strong on the hero cells (xl, xxl);
+   at 0.45 on the small cells (sm, md) so it never closes the bowl of a 9, 6
+   or 8 (a strong line made 290 read as 200). */
 .flap-cell::after {
   content: "";
   position: absolute;
@@ -444,6 +446,10 @@ img { display: block; max-width: 100%; }
   background: var(--flap-bottom);
   opacity: 0.9;
   pointer-events: none;
+}
+.flap-cell[data-size="sm"]::after,
+.flap-cell[data-size="md"]::after {
+  opacity: 0.45;
 }
 .flap-leaf {
   position: absolute;
