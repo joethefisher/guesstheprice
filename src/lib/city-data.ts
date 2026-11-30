@@ -13,6 +13,11 @@ export type CityStats = {
   city: string;
   state: string;
   listingCount: number;
+  /**
+   * Display-safe median list price (see publicMedianPriceUsd): null below
+   * MIN_LISTINGS_FOR_MEDIAN_PRICE listings, otherwise rounded to two
+   * significant figures. Never one listing's exact price.
+   */
   medianPriceUsd: number | null;
   medianBeds: number | null;
   medianSqft: number | null;
@@ -53,6 +58,35 @@ export function resolveCityFromSlugs(
 function median<T extends number>(arr: T[]): T | null {
   if (arr.length === 0) return null;
   return arr[Math.floor(arr.length / 2)];
+}
+
+/**
+ * Answer-leak guard for the public SEO pages. These pages are indexed and
+ * every listing on them is playable, so a "median" over one to three homes
+ * IS a home's answer (an odd-count median is always one listing's exact
+ * price). Below this many listings we show no median price at all; a band
+ * would still narrow a single house's guess to a few percent.
+ */
+export const MIN_LISTINGS_FOR_MEDIAN_PRICE = 10;
+
+/** Round to two significant figures, in steps of at least $10,000. */
+export function coarsePriceUsd(usd: number): number {
+  const digits = Math.floor(Math.log10(Math.max(1, Math.abs(usd)))) + 1;
+  const step = Math.max(10_000, 10 ** Math.max(0, digits - 2));
+  return Math.round(usd / step) * step;
+}
+
+/**
+ * The median list price safe to print on a public page: null under
+ * MIN_LISTINGS_FOR_MEDIAN_PRICE listings, else the true median (mean of the
+ * middle two for an even count) rounded by coarsePriceUsd. `sorted` must be
+ * ascending.
+ */
+export function publicMedianPriceUsd(sorted: number[]): number | null {
+  if (sorted.length < MIN_LISTINGS_FOR_MEDIAN_PRICE) return null;
+  const mid = Math.floor(sorted.length / 2);
+  const m = sorted.length % 2 === 1 ? sorted[mid] : (sorted[mid - 1] + sorted[mid]) / 2;
+  return coarsePriceUsd(m);
 }
 
 // Cached city aggregate. unstable_cache uses (city, state) as the cache key.
@@ -105,14 +139,14 @@ export const getCityStats = unstable_cache(
       city,
       state,
       listingCount: listings.length,
-      medianPriceUsd: median(prices),
+      medianPriceUsd: publicMedianPriceUsd(prices),
       medianBeds: median(beds),
       medianSqft: median(sqfts),
       topNeighborhoods,
     };
   },
-  ["city-stats"],
-  { revalidate: 86400, tags: ["city-stats"] },
+  ["city-stats:v2"],
+  { revalidate: 86400, tags: ["city-stats:v2"] },
 );
 
 // Lightweight per-city counts only, used by the /cities index. Same 24h cache.
@@ -134,7 +168,7 @@ export const getAllCityCounts = unstable_cache(
     }));
   },
   ["all-city-counts"],
-  { revalidate: 86400, tags: ["city-stats"] },
+  { revalidate: 86400, tags: ["city-stats:v2"] },
 );
 
 export function formatPriceUsd(usd: number | null): string | null {
@@ -194,7 +228,7 @@ export const getAllNeighborhoodParams = unstable_cache(
       }));
   },
   ["all-neighborhood-params"],
-  { revalidate: 86400, tags: ["city-stats"] },
+  { revalidate: 86400, tags: ["city-stats:v2"] },
 );
 
 // Resolve a neighborhood URL slug back to the canonical name + parent city.
@@ -251,14 +285,14 @@ export const getNeighborhoodStats = unstable_cache(
       state,
       neighborhood,
       listingCount: listings.length,
-      medianPriceUsd: median(prices),
+      medianPriceUsd: publicMedianPriceUsd(prices),
       medianBeds: median(beds),
       medianSqft: median(sqfts),
       topNeighborhoods: [],
     };
   },
-  ["neighborhood-stats"],
-  { revalidate: 86400, tags: ["city-stats"] },
+  ["neighborhood-stats:v2"],
+  { revalidate: 86400, tags: ["city-stats:v2"] },
 );
 
 // Pick "nearby markets" for cross-linking from a city page. Heuristic:
