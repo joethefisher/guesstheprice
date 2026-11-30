@@ -21,11 +21,12 @@ export function Logo({ width = 160, className = "", priority = false }: { width?
   );
 }
 
-/** The "$" house (favicon / app icon). The game header uses it at 28px. */
+/** The bare "$" house: the favicon artwork without its dark app-icon tile,
+ *  so it reads the same on sky and night. The game headers use it at 28px. */
 export function HouseMark({ size = 28, className = "" }: { size?: number; className?: string }) {
   return (
     <Image
-      src="/brand/favicon.svg"
+      src="/brand/house-mark.svg"
       alt="Guess the Price"
       width={size}
       height={size}
