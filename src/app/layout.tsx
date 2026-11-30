@@ -5,6 +5,7 @@ import { SpeedInsights } from "@vercel/speed-insights/next";
 import "./globals.css";
 import { Providers } from "./providers";
 import { Footer } from "@/components/Footer";
+import { FooterGate } from "@/components/FooterGate";
 
 // Viewport-level PWA hints. theme-color drives the address-bar tint on
 // mobile (Chrome / Safari); paired with manifest.ts which declares the
@@ -104,7 +105,9 @@ export default function RootLayout({
           />
           <Providers>
             {children}
-            <Footer />
+            <FooterGate>
+              <Footer />
+            </FooterGate>
           </Providers>
           {/* Vercel Analytics — page views, referrers, country/browser.
               Zero-config on Vercel deploys (it auto-detects the project).

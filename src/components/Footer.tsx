@@ -1,7 +1,8 @@
 import Link from "next/link";
 import Image from "next/image";
 
-// Footer renders on every route via the root layout. Two jobs:
+// Footer renders via the root layout on every route except the game itself
+// (/play and /play/summary, see FooterGate). Two jobs:
 // 1. Surface a stable navigation surface for users on any page.
 // 2. Spread internal-link equity from the homepage (which gets most inbound
 //    crawl + traffic) to deeper pages — about, FAQ, methodology, etc.
