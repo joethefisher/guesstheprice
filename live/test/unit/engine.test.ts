@@ -346,6 +346,48 @@ describe("rounds", () => {
     expect(sim.last("ca", "reveal")!.results.find((x) => x.playerId === c)!.score).toBe(0);
   });
 
+  // review 3, finding 4: early reveal is checked after every event (settle), a reconnect included
+  it.each([
+    ["untimed", null],
+    ["timed", 60],
+  ] as const)("%s: a locked player who comes back alone (everyone else offline) reveals the round at once", (_l, timerSec) => {
+    const sim = new Sim();
+    const { a, b, c } = startGame(sim, 2, timerSec);
+    sim.msg("ca", { type: "guess", n: 1, value: 500_000 });
+    sim.drop("cc");
+    sim.advance(500);
+    sim.drop("ca");
+    sim.advance(500);
+    sim.drop("cb"); // nobody connected: nothing reveals
+    expect(sim.s.phase).toBe("round");
+    sim.advance(2_000);
+    sim.connect("ca2", "u:host", "Avery", { creator: true });
+    expect(sim.s.phase).toBe("reveal");
+    // the welcome (still the round, with my guess), then the reveal
+    const mine = sim.inbox("ca2").map((m) => m.type);
+    expect(mine.slice(0, 1)).toEqual(["welcome"]);
+    expect(mine.filter((t) => t === "reveal")).toHaveLength(1);
+    expect((sim.inbox("ca2")[0] as Extract<ServerMsg, { type: "welcome" }>).snapshot.round!.myGuess).toBe(500_000);
+    expect(sim.last("ca2", "reveal")!.results.map((x) => [x.playerId, x.guess])).toEqual([
+      [a, 500_000],
+      [b, null],
+      [c, null],
+    ]);
+  });
+
+  it("a player who comes back alone WITHOUT a lock doesn't reveal; their lock then does", () => {
+    const sim = new Sim();
+    startGame(sim, 2, null);
+    sim.msg("ca", { type: "guess", n: 1, value: 500_000 });
+    sim.drop("cc");
+    sim.drop("ca");
+    sim.drop("cb");
+    sim.connect("cb2", "a:pid-b", "Blake");
+    expect(sim.s.phase).toBe("round");
+    sim.msg("cb2", { type: "guess", n: 1, value: 600_000 });
+    expect(sim.s.phase).toBe("reveal");
+  });
+
   it("untimed: only the host can reveal_now; timed rounds refuse it", () => {
     const sim = new Sim();
     startGame(sim, 2, null);

@@ -104,7 +104,8 @@ Rate limits per socket: 3 msgs/s (burst 10, over → `4029`); state-changing mes
 (kill switch / fuse).
 
 **Rules implemented (Solo, spec §4)**: 12-player cap; early reveal when every *connected* active
-player has locked; no guess = 0; standings by total, then lower Σ errorPct, then earlier Σ lock time
+player has locked (checked after every event: a lock, a drop, a kick, and a locked player
+reconnecting alone); no guess = 0; standings by total, then lower Σ errorPct, then earlier Σ lock time
 (full ties share a rank); late joiners play from the next round (missed rounds `null`); in the
 lobby an offline player is removed after 60 s; host offline > 15 s → earliest-joined connected
 player hosts (explicit `leave` migrates at once); the creator takes the host seat from an
@@ -163,7 +164,7 @@ Verified 2026-11-29 against Cloudflare's docs:
 | Durable Objects on Free: **SQLite-backed only** | [DO pricing](https://developers.cloudflare.com/durable-objects/platform/pricing/) | `new_sqlite_classes = ["OpenHouseServer", "Fuse"]` |
 | **100,000 DO requests / day** (WebSocket upgrades, alarms, incoming WS messages billed **20:1**) | DO pricing | fuse counts upgrades, alarms, messages/20 |
 | **13,000 GB-s / day** duration; idle hibernatable objects are not billed | DO pricing; [lifecycle](https://developers.cloudflare.com/durable-objects/concepts/durable-object-lifecycle/) | Hibernation API (`acceptWebSocket`), no `setTimeout` left pending (only around a dealer call), timers are alarms; outgoing messages are free |
-| **100,000 rows written / day**; each `setAlarm()` = 1 row; deletes count | DO pricing | state written once per event that changes it; alarm only re-set when the earliest timer changes; fuse counts every write |
+| **100,000 rows written / day**; each `setAlarm()` = 1 row; deletes count | DO pricing | state written once per event that changes what storage holds; alarm only re-set when the earliest timer changes, once per wake; fuse counts every write |
 | 5 GB storage / account, 1 GB per object (Free) | [DO limits](https://developers.cloudflare.com/durable-objects/platform/limits/) | one small JSON value per open house; expiry wipes it to a tombstone |
 | **100,000 Worker requests / day**, 10 ms CPU / request, **shared by every Worker on the account** (voiceracer production included) | [Workers limits](https://developers.cloudflare.com/workers/platform/limits/) | the fuse counts admitted upgrades. **Every other request also bills one Worker request, however early it is refused** (health, 404, bad Origin/ticket, rate-limited): the Worker can only refuse cheaply, not for free. Bounded per IP per minute by `RL_REQ_IP`; only a WAF rule in front of a custom domain stops it before the Worker runs ("Exposure") |
 | Rate limiting bindings: approximate, per location | [Rate limit binding](https://developers.cloudflare.com/workers/runtime-apis/bindings/rate-limit/) | per-IP / global per-minute caps; the strict daily cap is the fuse |
@@ -186,31 +187,43 @@ the fuse for everyone: it takes five. A bucket is 20 bits of a keyed daily HMAC 
 (`router.ipBucket`), ~4,000 IPv4 addresses per bucket, so the fuse row never holds an IP (spec §9.7).
 Couch play is fine: a 12-player 20-round game from one network is ≈ 400 units.
 
-**Socket churn costs only its requests.** A reconnect, or a re-drop of a player storage already has
-offline, writes no row: the shell writes storage only when the durable part of the state changes
-(`engine.durableView`), the alarm has to move *earlier*, or a player goes offline whom storage still
-has online; an alarm that fires early is just set again, and a hibernation wake rebuilds who is
-connected from the sockets' attachments (`resume`). `test/unit/churn.test.ts`
-replays the review's case (one ticket-holder reconnecting 30×/min, the per-IP allowance) for a full
-UTC day through router + DO + fuse: before, ~6 units a reconnect (180/min, the 5,000 hard level in
-28 min); now ~2.5 (2 requests + the fuse's own batching), no DO row per reconnect (≤ 3 per 60 s
-window), cut off at its share after ~16 min, fuse total for the day 1,209 of 5,000.
+**Presence is always written (review 3).** Every presence fact a deadline runs from is stored and
+written whenever it changes: a player's `offlineSince` (lobby prune, host check) on a drop, a
+re-drop and a reconnect that clears it; `emptySince` (idle expiry); the host seat. One place
+enforces it: `shell.ts persist()` writes the state iff `engine.persistable(state)` differs from
+what storage holds (the invariant is spelled out there). The one connection fact not stored is the
+socket id: a hibernation wake rebuilds it from the sockets' attachments (`resume`), and it means
+nothing after a restart. So the only connection events that write nothing are those that change
+nothing stored: a new tab replacing a socket that is still open (and the old socket's close), a
+wake that finds every socket where storage has its player. Review 2's cheaper policy (a reconnect
+and a re-drop wrote nothing) left a stale drop in storage, and the next wake or deploy acted on
+it: after a host refresh and a restart, the guest who came back first took the host's seat; a solo
+host connected for 3 h was expired by a restart (4004); a second drop was pruned 38 s after it.
+
+**Socket churn is bounded by the per-IP share, not free.** A close-and-reconnect writes 2 rows
+(its drop, its reconnect); an alarm that fires early is just set again, so the alarm adds a row or
+two per 60 s window, not per reconnect. `test/unit/churn.test.ts` replays the review's case (one
+ticket-holder reconnecting 30×/min, the per-IP allowance) for a full UTC day through router + DO +
+fuse: ~5.2 units a reconnect (2 requests + 2 rows + the fuses' own flushes; review 2's policy was
+~2.5, the first version ~6). The address reaches its share (1,000 units) after ~8 min and is cut off
+at the edge (`4029 daily limit`), its bucket ends the day at 1,001 of 1,000, and the fuse total for
+the day is 1,295 of 5,000 (review 2: 1,209), so it would take five such addresses to trip it.
 
 Caveats: a pending batch is lost if its isolate is evicted (the DO side flushes every 10 units or
 5 s to keep that small); edge refusals are not counted in the fuse (so a refused flood can't trip it
-for everyone) but do bill Worker requests (above). After a hibernation wake, an unwritten re-drop
-keeps the earlier stored offline time, so a lobby prune or host hand-over can come early by at most
-the time since the first drop of that window.
+for everyone) but do bill Worker requests (above).
 
 **Hibernation wakes** (review 2; `test/unit/hibernation.test.ts` evicts the object after every
-event, `test/integration/hibernation.test.ts` runs it on workerd). A wake first puts every live
-socket back on its player and settles presence, and only then fires due timers: a stored lobby
-prune or host check from a refresh whose reconnect wasn't written must not hit a player who is
-connected. A player the wake finds without a socket (storage has them online: the close event
-never came, e.g. a restart) is dated at that wake and written at once, so the prune and idle
+event, `test/integration/hibernation.test.ts` runs it on workerd, `test/integration/restart.test.ts`
+restarts the worker mid-game). A wake first puts every live socket back on its player and settles
+presence, and only then fires due timers, so a timer due at the wake acts on the live sockets
+(storage holds no socket ids): the deal deadline's lobby snapshot and the expiry's 4004 reach every
+connected player. A player the wake finds without a socket (storage has them online: the close
+event never came, e.g. a restart) is dated at that wake and written at once, so the prune and idle
 deadlines run from it and peers get one `players` frame, not one per wake. Before, each wake
 re-dated the drop unwritten: an abandoned lobby woke every minute forever, 4,320 units a day. Now
-an abandoned lobby costs 16 units in all (4 wakes: found empty, two prunes, expiry 2 h later).
+an abandoned lobby costs 16 units in all (4 wakes: found empty, two prunes, expiry 2 h later). An
+alarm wake sets the next alarm once (`shell.alarm()` keeps an alarm this wake's load already set).
 
 ## Exposure: unauthenticated requests and the shared allowance
 

@@ -136,64 +136,122 @@ describe("shell: storage, alarm, dealer", () => {
     expect(w.snapshot.round!.lockedIds).toEqual([w.you]);
   });
 
-  it("socket churn writes nothing: a reconnect or a drop of a known player costs no row; the alarm moves at most once per window", async () => {
+  it("socket churn (presence invariant): a close-and-reconnect writes its drop and its reconnect, one row each; a new tab replacing an open socket writes nothing; the alarm moves at most once per window", async () => {
     const r = rig();
     const a = await r.join("u:host", "Avery", true);
     let b = await r.join("a:b", "Blake");
     const bId = b.last("welcome")!.you;
-    // the first drop moves the alarm earlier (lobby prune in 60 s): one alarm row + the state with it
+    // the first drop: its state row, and the alarm moves earlier (lobby prune in 60 s)
+    let rows = r.ctx.storage.rowsWritten;
     await r.shell.close(b);
     b.close(1006);
-    const afterFirstDrop = r.ctx.storage.rowsWritten;
+    expect(r.ctx.storage.rowsWritten - rows).toBe(2);
     expect(r.ctx.storage.alarm).toBe(r.clock.now + 60_000);
-    // 25 reconnect cycles, 2 s apart (30 a minute, the per-IP allowance): no row at all
+    const stored = () => (r.ctx.storage.map.get("state") as { players: { id: string; offlineSince: number | null }[] }).players.find((p) => p.id === bId)!;
+    // 25 close-and-reconnect cycles, 2 s apart (30 a minute, the per-IP allowance): every drop and
+    // every reconnect that clears it is written (2 rows a cycle), and no alarm row (the pending
+    // alarm is earlier than each new prune deadline)
+    rows = r.ctx.storage.rowsWritten;
+    const sets = r.ctx.storage.alarmSets;
     for (let i = 0; i < 25; i++) {
       r.clock.now += 1_000;
       a.hb = r.clock.now;
       b = await r.join("a:b", "Blake");
       expect(b.last("welcome")!.you).toBe(bId);
+      expect(stored().offlineSince).toBeNull();
       r.clock.now += 1_000;
       await r.shell.close(b);
       b.close(1006);
+      expect(stored().offlineSince).toBe(r.clock.now);
     }
-    expect(r.ctx.storage.rowsWritten).toBe(afterFirstDrop);
-    // the early alarm finds nothing due (Blake dropped 1 s ago) and is set again: 2 rows per window
+    expect(r.ctx.storage.rowsWritten - rows).toBe(50);
+    expect(r.ctx.storage.alarmSets).toBe(sets);
+    // a new tab replacing a socket that is still open changes nothing stored: no row, nor its close
+    b = await r.join("a:b", "Blake");
+    rows = r.ctx.storage.rowsWritten;
+    for (let i = 0; i < 10; i++) {
+      r.clock.now += 100;
+      const old = b;
+      b = await r.join("a:b", "Blake");
+      expect(old.closedWith?.code).toBe(CLOSE.replaced);
+      await r.shell.close(old);
+    }
+    expect(r.ctx.storage.rowsWritten).toBe(rows);
+    expect(b.last("welcome")!.you).toBe(bId);
+    await r.shell.close(b);
+    b.close(1006);
+    const lastDrop = r.clock.now;
+    // the early alarm finds nothing due (Blake dropped just now) and is set again: one alarm row
+    rows = r.ctx.storage.rowsWritten;
     a.hb = r.clock.now + 10_000;
     await r.tick(10_000);
-    expect(r.ctx.storage.rowsWritten - afterFirstDrop).toBeLessThanOrEqual(2);
+    expect(r.ctx.storage.rowsWritten - rows).toBe(1);
     expect(r.shell.state!.players.map((p) => p.id)).toContain(bId);
-    // and the lobby prune still happens 60 s after the last drop
-    a.hb = r.clock.now + 60_000;
-    await r.tick(60_000);
+    // and the lobby prune happens 60 s after the LAST drop
+    a.hb = lastDrop + 60_000;
+    await r.tick(lastDrop + 60_000 - 1 - r.clock.now);
+    expect(r.shell.state!.players.map((p) => p.id)).toContain(bId);
+    await r.tick(1);
     expect(r.shell.state!.players.map((p) => p.id)).not.toContain(bId);
   });
 
-  it("hibernation after an UNWRITTEN reconnect: the socket's attachment restores the connection", async () => {
+  it("an alarm handled with a clock a few ms before its scheduled time is set again, once (never lost)", async () => {
+    const r = rig();
+    await r.join("u:host", "Avery", true);
+    const b = await r.join("a:b", "Blake");
+    const bId = b.last("welcome")!.you;
+    await r.shell.close(b);
+    b.close(1006);
+    const at = r.ctx.storage.alarm!;
+    const sets = r.ctx.storage.alarmSets;
+    r.clock.now = at - 5; // the isolate's clock vs the alarm scheduler's
+    r.ctx.storage.alarm = null; // consumed by its handler
+    await r.shell.alarm();
+    expect(r.shell.state!.players.map((p) => p.id)).toContain(bId); // nothing due yet
+    expect(r.ctx.storage.alarm).toBe(at);
+    expect(r.ctx.storage.alarmSets - sets).toBe(1);
+    r.clock.now = at;
+    r.ctx.storage.alarm = null;
+    await r.shell.alarm();
+    expect(r.shell.state!.players.map((p) => p.id)).not.toContain(bId);
+  });
+
+  it("hibernation after a replacement socket (a new tab, unwritten): the socket's attachment restores the connection", async () => {
     const r = rig();
     const a = await r.join("u:host", "Avery", true);
     const b = await r.join("a:b", "Blake");
     await r.shell.close(b);
     b.close(1006);
-    const writes = r.ctx.storage.rowsWritten;
     r.clock.now += 2_000;
+    let writes = r.ctx.storage.rowsWritten;
     const b2 = await r.join("a:b", "Blake");
-    expect(r.ctx.storage.rowsWritten).toBe(writes); // not written: storage still says Blake is offline
-    expect((r.ctx.storage.map.get("state") as { players: { name: string; offlineSince: number | null }[] }).players[1].offlineSince).not.toBeNull();
+    expect(r.ctx.storage.rowsWritten - writes).toBe(1); // the reconnect clears a stored drop: written
+    const storedBlake = () => (r.ctx.storage.map.get("state") as { players: { offlineSince: number | null }[] }).players[1];
+    expect(storedBlake().offlineSince).toBeNull();
+    writes = r.ctx.storage.rowsWritten;
+    r.clock.now += 500;
+    const b3 = await r.join("a:b", "Blake"); // a second tab: b2 is replaced (4009)
+    expect(b2.closedWith?.code).toBe(CLOSE.replaced);
+    await r.shell.close(b2);
+    expect(r.ctx.storage.rowsWritten).toBe(writes); // nothing stored changed
     const before = a.sent.length;
     await r.rehydrate();
-    expect(a.sent.length).toBe(before); // a plain wake re-broadcasts nothing
+    expect(a.sent.length).toBe(before); // a plain wake re-broadcasts nothing ...
+    expect(r.ctx.storage.rowsWritten).toBe(writes); // ... and writes nothing
     const blake = r.shell.state!.players.find((p) => p.key === "a:b")!;
-    expect(blake.conn).not.toBeNull();
+    expect(blake.conn).toBe(b3.tags[0]);
     expect(blake.offlineSince).toBeNull();
     // the new socket still acts as Blake (not an orphan)
     r.clock.now += 1_000;
-    await r.send(b2, { type: "rename", name: "Blake Two" });
+    await r.send(b3, { type: "rename", name: "Blake Two" });
     expect(r.shell.state!.players.find((p) => p.key === "a:b")!.name).toBe("Blake Two");
     expect(a.msgs().slice(before).map((m) => m.type)).toEqual(["players"]);
-    // a real restart after the same unwritten reconnect: everyone offline
+    // a real restart: everyone offline, dated at the wake, and written at once
     r.ctx.restart();
+    r.clock.now += 1_000;
     await r.rehydrate();
-    expect(r.shell.state!.players.every((p) => p.conn === null && p.offlineSince !== null)).toBe(true);
+    expect(r.shell.state!.players.every((p) => p.conn === null && p.offlineSince === r.clock.now)).toBe(true);
+    expect(storedBlake().offlineSince).toBe(r.clock.now);
   });
 
   it("units are charged to the socket's IP bucket; an address over its daily share is closed with 4029", async () => {

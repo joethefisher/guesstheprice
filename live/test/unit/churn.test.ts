@@ -5,16 +5,19 @@
  *
  * Here the whole path runs together for a full UTC day: the router (in-isolate rate limiters,
  * ticket check, fuse batch, per-IP daily share) → the Durable Object shell (fake ctx) → the fuse
- * object (FuseCounter), with the staging configuration. Expected now:
- *   - a reconnect writes no row (it costs its 2 requests + the fuse's batching overhead),
- *   - the address is cut off at its daily share (20 % of the budget), at the edge,
- *   - the fuse never reaches even its soft level, and a new player still gets in at 23:59.
+ * object (FuseCounter), with the staging configuration. Expected:
+ *   - a close-and-reconnect writes its drop and its reconnect, one state row each (the presence
+ *     invariant, shell.ts persist(), review 3), no alarm row; ~5.2 units with its 2 requests and
+ *     the fuses' own flushes (review 2's "write nothing" was ~2.5, and left stale drops behind),
+ *   - the address is cut off at its daily share (20 % of the budget), at the edge, and its bucket
+ *     never runs past the cap,
+ *   - the fuse stays far below its soft level, and a new player still gets in at 23:59.
  */
 import { describe, expect, it } from "vitest";
 import { FakeCtx, FakeWs, fixtureDealer } from "../helpers";
-import { FixedWindowLimiter, ipDailyCap, route, type RouterEnv } from "../../src/router";
+import { FixedWindowLimiter, ipBucket, ipDailyCap, ipKey, route, type RouterEnv } from "../../src/router";
 import { OpenHouseShell } from "../../src/shell";
-import { FuseClient, FuseCounter, NEW_GAME_SHARE, type FuseStubNs } from "../../src/fuse";
+import { FuseClient, FuseCounter, NEW_GAME_SHARE, utcDay, type FuseStubNs } from "../../src/fuse";
 import { KillSwitch } from "../../src/killswitch";
 import { CLOSE } from "../../src/protocol";
 import { signTicket } from "../../src/ticket";
@@ -101,11 +104,17 @@ function world() {
     for (const w of alive) w.hb = clock.now;
   };
   const fuseTotal = async () => counter.add(0, clock.now);
-  return { clock, ctx, shell, cap, open, tick, ticket, fuseTotal, flushes };
+  /** the units the fuse row holds for this address's bucket (flushed so far) */
+  const ipUnits = async (ip: string) => {
+    await counter.add(0, clock.now);
+    const row = store.get("count") as { ip?: Record<string, number> } | undefined;
+    return row?.ip?.[await ipBucket(SECRET, utcDay(clock.now), ipKey(ip))] ?? 0;
+  };
+  return { clock, ctx, shell, cap, open, tick, ticket, fuseTotal, ipUnits, flushes };
 }
 
 describe("one address churning sockets all day can't trip the fuse (review finding 2)", () => {
-  it("30 reconnects/min for 24 h: writes nothing per reconnect, cut off at its daily share, fuse never trips", async () => {
+  it("30 reconnects/min for 24 h: one row per drop and per reconnect, cut off at its daily share, fuse never trips", async () => {
     const w = world();
     expect(w.cap).toBe(1_000); // 20 % of 5,000
     const host = (await w.open(await w.ticket("u:host", "Avery", true), "203.0.113.1")).ws!;
@@ -121,12 +130,13 @@ describe("one address churning sockets all day can't trip the fuse (review findi
     let refused = 0;
     let cutAt: number | null = null;
     const reasons = new Set<string>();
-    let rowsAtMinute5 = 0;
-    let rowsAtMinute15 = 0;
-    let admittedAtMinute5 = 0;
-    let admittedAtMinute15 = 0;
-    let fuseAtMinute5 = 0;
-    let fuseAtMinute15 = 0;
+    // measured over minutes 1-6, before the address reaches its share (~8 min in)
+    let rowsAtMinute1 = 0;
+    let rowsAtMinute6 = 0;
+    let admittedAtMinute1 = 0;
+    let admittedAtMinute6 = 0;
+    let fuseAtMinute1 = 0;
+    let fuseAtMinute6 = 0;
     const end = DAY + 24 * 3600_000 - 60_000;
     for (let step = 0; w.clock.now < end; step++) {
       if (w.clock.now - tokenAt >= 5 * 60_000) {
@@ -148,29 +158,33 @@ describe("one address churning sockets all day can't trip the fuse (review findi
         await w.tick(2_000, alive);
       }
       const minute = (w.clock.now - DAY) / 60_000;
-      if (minute === 5) [rowsAtMinute5, admittedAtMinute5, fuseAtMinute5] = [w.ctx.storage.rowsWritten, admitted, await w.fuseTotal()];
-      if (minute === 15) [rowsAtMinute15, admittedAtMinute15, fuseAtMinute15] = [w.ctx.storage.rowsWritten, admitted, await w.fuseTotal()];
+      if (minute === 1) [rowsAtMinute1, admittedAtMinute1, fuseAtMinute1] = [w.ctx.storage.rowsWritten, admitted, await w.fuseTotal()];
+      if (minute === 6) [rowsAtMinute6, admittedAtMinute6, fuseAtMinute6] = [w.ctx.storage.rowsWritten, admitted, await w.fuseTotal()];
     }
     const total = await w.fuseTotal();
-    const perReconnect = (fuseAtMinute15 - fuseAtMinute5) / (admittedAtMinute15 - admittedAtMinute5);
-    const rowsPerMin = (rowsAtMinute15 - rowsAtMinute5) / 10;
+    const churnerUnits = await w.ipUnits(CHURNER);
+    const perReconnect = (fuseAtMinute6 - fuseAtMinute1) / (admittedAtMinute6 - admittedAtMinute1);
+    const rowsPerMin = (rowsAtMinute6 - rowsAtMinute1) / 5;
     console.log(
-      JSON.stringify({ admitted, refused, cutAtMin: cutAt && (cutAt - DAY) / 60_000, reasons: [...reasons], fuseTotal: total, budget: BUDGET, unitsPerReconnect: +perReconnect.toFixed(2), doRowsPerMinWhileChurning: rowsPerMin }),
+      JSON.stringify({ admitted, refused, cutAtMin: cutAt && (cutAt - DAY) / 60_000, reasons: [...reasons], churnerUnits, ipCap: w.cap, fuseTotal: total, budget: BUDGET, unitsPerReconnect: +perReconnect.toFixed(2), doRowsPerMinWhileChurning: rowsPerMin }),
     );
 
-    // a reconnect costs its two requests plus the fuse's own batching (a flush is a DO request +
-    // a row): ~2.5 units, down from ~6. The Durable Object writes no row per reconnect, only <= 3
-    // per 60 s lobby-prune window (the alarm firing early and being set again), whatever the rate.
-    expect(admittedAtMinute15 - admittedAtMinute5).toBe(300);
-    expect(perReconnect).toBeLessThan(2.6);
-    expect(rowsPerMin).toBeLessThanOrEqual(3);
-    // cut off at its daily share, at the edge, with a readable close code
-    expect(admitted).toBeGreaterThan(450);
-    expect(admitted).toBeLessThan(520);
+    // a reconnect costs its two requests, its drop row and its reconnect row (4), plus the fuses'
+    // own flushes (each a DO request + a row; the DO side flushes every 10 units / 5 s): ~5.2. The
+    // alarm moves at most a few times per 60 s lobby-prune window (fires early, set again).
+    expect(admittedAtMinute6 - admittedAtMinute1).toBe(150);
+    expect(perReconnect).toBeLessThan(5.5);
+    expect(rowsPerMin).toBeGreaterThanOrEqual(60); // 30 drops + 30 reconnects a minute
+    expect(rowsPerMin).toBeLessThanOrEqual(63);
+    // cut off at its daily share, at the edge, with a readable close code; its bucket stops at the cap
+    expect(admitted).toBeGreaterThan(200);
+    expect(admitted).toBeLessThan(260);
     expect([...reasons]).toEqual([`${CLOSE.rateLimited} daily limit`]);
-    expect(cutAt! - DAY).toBeLessThan(20 * 60_000);
-    // the fuse: nowhere near its soft level (80 %), let alone the hard one
-    expect(total).toBeLessThan(BUDGET * 0.25);
+    expect(cutAt! - DAY).toBeLessThan(10 * 60_000);
+    expect(churnerUnits).toBeGreaterThanOrEqual(w.cap * 0.95);
+    expect(churnerUnits).toBeLessThanOrEqual(w.cap + 15); // + at most one unflushed batch
+    // the fuse: the address's share plus the fuses' own flush overhead, far below the soft level
+    expect(total).toBeLessThan(BUDGET * 0.3);
     expect(total).toBeLessThan(BUDGET * NEW_GAME_SHARE);
     // and at 23:59 someone else still gets in, to the same open house
     const late = await w.open(await w.ticket("a:late", "Drew"), "203.0.113.50");

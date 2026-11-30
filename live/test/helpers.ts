@@ -186,6 +186,8 @@ export class FakeStorage implements StorageLike {
   map = new Map<string, unknown>();
   alarm: number | null = null;
   rowsWritten = 0;
+  /** setAlarm() calls (each also counts in rowsWritten) */
+  alarmSets = 0;
   async get<T>(key: string): Promise<T | undefined> {
     const v = this.map.get(key);
     return v === undefined ? undefined : (structuredClone(v) as T);
@@ -200,6 +202,7 @@ export class FakeStorage implements StorageLike {
   }
   async setAlarm(at: number): Promise<void> {
     this.rowsWritten++;
+    this.alarmSets++;
     this.alarm = at;
   }
   async deleteAlarm(): Promise<void> {

@@ -9,17 +9,16 @@
  *    No setTimeout is left pending (only around a dealer call), so an idle lobby hibernates and
  *    costs no duration.
  *  - Storage: the whole engine state under one key ("state"), written after every event that
- *    changed its durable part (engine.durableView: every transition, every guess, a roster
- *    change), that moved the alarm earlier, or that took offline a player storage still has
- *    online (a drop storage doesn't know about, incl. one a wake finds). A reconnect, and a
- *    re-drop of a player stored offline, write NOTHING: socket churn costs only its two requests
- *    (README "Free plan").
+ *    changed what storage holds (engine.persistable). That includes the PRESENCE facts the
+ *    deadlines run from, so they are never stale (see persist(): the presence invariant). The only
+ *    connection fact not stored is the socket id; a connect that changes nothing else (a new tab
+ *    replacing an open socket, a wake that finds every socket) writes nothing.
  *  - Alarm: only ever moved EARLIER, to nextAlarm(state). One that fires early finds nothing due
  *    and is set again, so churn moves it at most once per timer window, not twice per reconnect.
  *  - Dealer: deal / results / status calls run in the background and feed their outcome back as
  *    events (dealt, deal_failed, results_ok, results_failed).
  */
-import { createState, durableView, nextAlarm, persistable, reduce, restore, type Effect, type EngineEvent, type EngineState } from "./engine";
+import { createState, nextAlarm, persistable, reduce, restore, type Effect, type EngineEvent, type EngineState } from "./engine";
 import { CLOSE, HEARTBEAT, MSG_BURST, MSG_PER_S, STALE_MS, STRIKES_MAX, WRITE_BURST, WRITE_PER_S, WRITE_TYPES, parseClientFrame, type ServerMsg } from "./protocol";
 import type { Dealer } from "./dealer";
 import type { Player } from "./ticket";
@@ -96,12 +95,16 @@ export class OpenHouseShell {
   state: EngineState | null = null;
   /** Storage holds a state this build can't read (after a rollback): refuse, never overwrite. */
   unreadable = false;
+  /** persistable(state) as storage holds it ("" = nothing stored). */
   private persistedJson = "";
-  private persistedDurable = "";
-  /** The connection fields as stored: player id → offlineSince (null = stored online), and emptySince. */
-  private storedOffline = new Map<string, number | null>();
-  private storedEmptySince: number | null = null;
   private alarmAt: number | null = null;
+  /**
+   * load() found NO alarm in storage and set one. Inside an alarm handler getAlarm() is null
+   * until it is set again (Cloudflare docs), so when the event that woke this instance is that
+   * alarm, load()'s set IS the re-arm and alarm() must not set it a second time (review 3,
+   * finding 2). Any other first event clears it.
+   */
+  private armedOnLoad = false;
   /** Background dealer calls (tests await them via settled()). */
   private pending = new Set<Promise<void>>();
   /** Serializes dispatches across awaits so effects and storage stay in event order. */
@@ -114,13 +117,13 @@ export class OpenHouseShell {
   }
 
   async load(): Promise<void> {
+    this.armedOnLoad = false;
     const raw = await this.ctx.storage.get("state");
     this.state = restore(raw);
     this.unreadable = raw !== undefined && this.state === null;
     this.persistedJson = this.state ? JSON.stringify(persistable(this.state)) : "";
-    this.persistedDurable = this.state ? JSON.stringify(durableView(this.state)) : "";
-    this.remember(this.state);
-    this.alarmAt = await this.ctx.storage.getAlarm();
+    const storedAlarm = await this.ctx.storage.getAlarm();
+    this.alarmAt = storedAlarm;
     if (!this.state) return;
     // connections from the sockets still open (a hibernation wake keeps them; a restart doesn't).
     // A player may briefly hold two (the replaced one is closing): the newest wins.
@@ -133,10 +136,12 @@ export class OpenHouseShell {
       if (!cur || at0 >= cur.at0) live.set(a.pid, { conn: a.conn, at0 });
     }
     await this.dispatch({ type: "resume", live: [...live].map(([playerId, l]) => ({ playerId, conn: l.conn })) });
+    this.armedOnLoad = storedAlarm === null && this.alarmAt !== null;
   }
 
   /** A socket the worker already authenticated (ticket checked, code matched). */
   async connect(ws: WsLike, player: Player, acceptNew: boolean, ipb?: string): Promise<void> {
+    this.armedOnLoad = false;
     const conn = this.deps.id();
     this.ctx.acceptWebSocket(ws, [conn]);
     const t = this.deps.now();
@@ -160,6 +165,7 @@ export class OpenHouseShell {
   }
 
   async message(ws: WsLike, data: string | ArrayBuffer): Promise<void> {
+    this.armedOnLoad = false;
     // incoming WebSocket messages are billed 20:1 as Durable Object requests (fractional, so a
     // hibernation wake loses nothing)
     const a = readAtt(ws);
@@ -248,14 +254,20 @@ export class OpenHouseShell {
   }
 
   async close(ws: WsLike): Promise<void> {
+    this.armedOnLoad = false;
     const a = readAtt(ws);
     if (a) await this.dispatch({ type: "disconnect", conn: a.conn }, a.ipb);
   }
 
   async alarm(): Promise<void> {
     this.count(1); // an alarm invocation is a Durable Object request
-    this.alarmAt = null; // fired: step() sets it again if a timer is still ahead
-    await this.sweep(this.deps.now());
+    // the alarm that fired is consumed: step() sets the next one, once. Unless this wake's load()
+    // already did (`armedOnLoad`). Decided without the clock: an alarm whose handler reads a
+    // Date.now() a few ms before its scheduled time must still be re-armed, not lost.
+    if (!this.armedOnLoad) this.alarmAt = null;
+    this.armedOnLoad = false;
+    const now = this.deps.now();
+    await this.sweep(now);
     await this.dispatch({ type: "alarm" });
   }
 
@@ -282,17 +294,12 @@ export class OpenHouseShell {
       await this.ctx.storage.deleteAlarm();
       this.alarmAt = null;
       this.persistedJson = "";
-      this.persistedDurable = "";
-      this.remember(null);
       this.count(2, ipb);
     }
-    // the alarm only moves EARLIER (see the header). When it moves ahead of a pending one (a drop
-    // created the earliest deadline), the state is written with it, so the stored offline time is
-    // the real one; re-arming after the alarm fired writes the alarm only.
+    await this.persist(ipb);
+    // the alarm only moves EARLIER (see the header)
     const next = nextAlarm(this.state);
-    const moveAlarm = next !== null && (this.alarmAt === null || next < this.alarmAt);
-    await this.persist(moveAlarm && this.alarmAt !== null, ipb);
-    if (moveAlarm) {
+    if (next !== null && (this.alarmAt === null || next < this.alarmAt)) {
       await this.ctx.storage.setAlarm(next);
       this.alarmAt = next;
       this.count(1, ipb);
@@ -301,41 +308,32 @@ export class OpenHouseShell {
   }
 
   /**
-   * Write the state when its durable part changed (engine.durableView), when `withAlarm`, or when
-   * it holds a drop storage doesn't know about (`unknownDrop`). Otherwise a change to connection
-   * fields only is left unwritten: a reconnect (after a hibernation wake the sockets' attachments
-   * restore who is connected, `resume`), or a re-drop of a player storage already has offline (a
-   * wake keeps the earlier stored offline time, which can only bring that player's deadline
-   * forward). So every drop survives a wake with its own time, and churn still writes once.
+   * PRESENCE INVARIANT (review 3). Every presence fact a deadline runs from is part of the stored
+   * state and is written whenever it CHANGES:
+   *   - a player's `offlineSince` (lobby prune at +60 s, host check at +15 s): a drop, a re-drop,
+   *     and a reconnect that clears a stored drop;
+   *   - `emptySince` (idle expiry at +2 h): the last player leaving, and the first coming back;
+   *   - `hostId` (the host seat), and the connection timers derived from all three.
+   * A wake (hibernation or restart) then starts from the presence storage really had, never from a
+   * stale drop: so it can't prune or replace a player who reconnected, expire an open house that
+   * was occupied, or run a second drop's deadline from the first one's time (review 3, finding 1).
+   * The one connection fact NOT stored is the socket id (`conn`): after a hibernation wake the
+   * sockets' attachments restore it (`resume`), after a restart it means nothing. So the only
+   * connection events that write nothing are those that change nothing stored: a new tab
+   * replacing a socket that is still open (and that old socket's close), a wake that finds every
+   * socket where storage has its player. That is the socket churn the per-IP limits and the fuse
+   * bound (README "Free plan"; a close-and-reconnect costs its drop row and its reconnect row).
+   *
+   * Enforced HERE and only here: after every event the state is written iff persistable(state)
+   * differs from what storage holds. No other code decides to skip (or make) a state write.
    */
-  private async persist(withAlarm: boolean, ipb?: string): Promise<void> {
+  private async persist(ipb?: string): Promise<void> {
     if (!this.state) return;
     const json = JSON.stringify(persistable(this.state));
-    if (json === this.persistedJson) return;
-    const durable = JSON.stringify(durableView(this.state));
-    if (!withAlarm && durable === this.persistedDurable && !this.unknownDrop()) return;
+    if (json === this.persistedJson) return; // nothing storage holds changed
     await this.ctx.storage.put("state", JSON.parse(json));
     this.persistedJson = json;
-    this.persistedDurable = durable;
-    this.remember(this.state);
     this.count(1, ipb);
-  }
-
-  /**
-   * Someone is offline here whom storage still has online, or the open house is empty here and
-   * occupied in storage. Left unwritten, a hibernation wake would find that player without a
-   * socket and date the drop at the wake, again on every wake (review 2, finding 2): the lobby
-   * prune and the idle expiry would never come, and each wake would re-broadcast `players`.
-   */
-  private unknownDrop(): boolean {
-    const s = this.state!;
-    if (s.emptySince !== null && this.storedEmptySince === null) return true;
-    return s.players.some((p) => p.offlineSince !== null && this.storedOffline.get(p.id) === null);
-  }
-
-  private remember(s: EngineState | null): void {
-    this.storedOffline = new Map((s?.players ?? []).map((p) => [p.id, p.offlineSince]));
-    this.storedEmptySince = s?.emptySince ?? null;
   }
 
   private socketsFor(conn: string): WsLike[] {

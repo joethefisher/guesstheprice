@@ -136,8 +136,9 @@ export type EngineEvent =
   | { type: "disconnect"; conn: string }
   /**
    * The shell (re)loaded the state from storage: `live` = the sockets still open (from their
-   * attachments; empty after a real restart). Connection fields are rebuilt from it, because a
-   * reconnect is not always written to storage (see `durableView`).
+   * attachments; empty after a real restart). Socket ids are not stored (`persistable`), so the
+   * connections are rebuilt from it; presence that changed while no event ran (a restart dropped
+   * every socket) is settled here before any stored timer fires.
    */
   | { type: "resume"; live: { conn: string; playerId: string }[] }
   | { type: "msg"; conn: string; msg: ClientMsg }
@@ -190,25 +191,12 @@ export function createState(code: string, now: number, creatorKey: string | null
 /**
  * The state as stored: without the volatile emote buckets, and without connection ids (a socket
  * id means nothing after a restart; after a hibernation wake `resume` rebuilds them from the
- * sockets' attachments).
+ * sockets' attachments). Everything else is in it, including the presence facts the deadlines run
+ * from (offlineSince, emptySince, hostId): the shell writes it whenever it changes (shell.ts
+ * persist(), the presence invariant).
  */
 export function persistable(s: EngineState): EngineState {
   return { ...s, emotes: {}, players: s.players.map((p) => ({ ...p, conn: null })) };
-}
-
-/** Timers derived only from who is connected (settle() recomputes them after every event). */
-const CONNECTION_TIMERS: readonly TimerName[] = ["hostCheck", "lobbyPrune", "idleExpire"];
-
-/**
- * The part of the state a pure reconnect or drop does not change: `persistable` minus the
- * connection fields (offlineSince, emptySince) and the timers derived from them. The shell writes
- * storage when this changes, or when the alarm has to move earlier; a socket that drops and
- * reconnects, over and over, changes neither, so it writes nothing (shell.ts persist()).
- */
-export function durableView(s: EngineState): unknown {
-  const timers = { ...s.timers };
-  for (const t of CONNECTION_TIMERS) delete timers[t];
-  return { ...s, emotes: {}, emptySince: null, timers, players: s.players.map((p) => ({ ...p, conn: null, offlineSince: null })) };
 }
 
 /** A stored value back into a state, or null when it is not one this build can read. */
@@ -388,8 +376,9 @@ function roster(s: EngineState): PlayerRec[] {
 export function reduce(prev: EngineState, ev: EngineEvent, now: number): Step {
   const c: Ctx = { s: structuredClone(prev), fx: [], now };
   // A load puts every live socket back on its player and settles presence BEFORE any timer
-  // fires: the stored timers were set for the stored roster, and a reconnect is not written, so
-  // firing them first would prune (or replace) a player who is connected right now.
+  // fires: a timer due at this wake acts on the players' live sockets (the deal deadline's lobby
+  // snapshot, the expiry's 4004 close), and storage holds no socket ids, so fired first it would
+  // find every player without one: nobody would get the snapshot, nobody would be closed.
   if (ev.type === "resume" && !c.s.expired) {
     onResume(c, ev.live);
     settle(c);
@@ -447,10 +436,13 @@ export function reduce(prev: EngineState, ev: EngineEvent, now: number): Step {
   return { state: c.s, effects: c.fx };
 }
 
-/** Bookkeeping after every event: idle tracking and the derived timers. */
+/** Bookkeeping after every event and every timer: early reveal, idle tracking, the derived timers. */
 function settle(c: Ctx): void {
   const s = c.s;
   if (s.expired) return;
+  // checked after EVERY event, not only the ones that can obviously cause it (a lock, a drop):
+  // a locked player reconnecting alone to an untimed round must reveal it too (review 3, finding 4)
+  maybeEarlyReveal(c);
   const anyConnected = s.players.some((p) => p.conn !== null);
   if (anyConnected) s.emptySince = null;
   else if (s.emptySince === null) s.emptySince = c.now;
@@ -645,16 +637,16 @@ function onDisconnect(c: Ctx, conn: string): void {
   p.conn = null;
   p.offlineSince = c.now;
   broadcastPlayers(c);
-  maybeEarlyReveal(c);
 }
 
 /**
  * After a load: players with an open socket are connected on it; everyone else is offline. A
- * player whose offline time was stored keeps it (it is the earlier, conservative one); a player
- * stored as online but without a socket went offline at the latest now, and is dated now. The
- * shell writes that date at once (shell.ts persist: a drop storage doesn't know about), so the
- * next wake finds it stored: the prune / idle deadlines run from it instead of being re-dated on
- * every wake, and peers get one `players` frame about it, not one per wake.
+ * player stored offline keeps the stored time (every drop and every reconnect is written, so it
+ * is that player's real, latest drop); a player stored as online but without a socket (a restart,
+ * a socket lost without a close event) went offline at the latest now, and is dated now. The
+ * shell writes that date at once (it changed what storage holds), so the next wake finds it
+ * stored: the prune / idle deadlines run from it instead of being re-dated on every wake, and
+ * peers get one `players` frame about it, not one per wake.
  */
 function onResume(c: Ctx, live: { conn: string; playerId: string }[]): void {
   const s = c.s;
@@ -676,7 +668,6 @@ function onResume(c: Ctx, live: { conn: string; playerId: string }[]): void {
     }
   }
   if (vanished && live.length) broadcastPlayers(c);
-  maybeEarlyReveal(c);
 }
 
 // TODO(review finding 7, deferred; README "Known gaps"): `left` records are never dropped, so the
@@ -756,8 +747,7 @@ function onMsg(c: Ctx, conn: string, m: ClientMsg): void {
       if (r.guesses[me.id]) return err(c, conn, "already_locked", "Already locked in");
       r.guesses[me.id] = { value: m.value, at: c.now };
       c.fx.push({ kind: "broadcast", msg: { type: "locked", playerId: me.id, n: g.n } });
-      maybeEarlyReveal(c);
-      return;
+      return; // settle() reveals if this was the last connected player to lock
     }
     case "reveal_now": {
       if (!hostOnly() || !inPhase("round")) return;
@@ -792,7 +782,6 @@ function onMsg(c: Ctx, conn: string, m: ClientMsg): void {
       }
       removeOrLeave(c, t);
       broadcastPlayers(c);
-      maybeEarlyReveal(c);
       return;
     }
     case "make_host": {
@@ -827,7 +816,6 @@ function onMsg(c: Ctx, conn: string, m: ClientMsg): void {
         migrateHost(c, true);
       }
       broadcastPlayers(c);
-      maybeEarlyReveal(c);
       return;
     }
   }
@@ -893,7 +881,7 @@ function startRound(c: Ctx, n: number): void {
   c.fx.push({ kind: "broadcast", msg: { type: "round_start", n, total: g.rounds.length, listing: toRoundListing(r), endsAt: r.endsAt, serverNow: c.now } });
 }
 
-/** Early reveal: every CONNECTED active player has locked (at least one connected). */
+/** Early reveal: every CONNECTED active player has locked (at least one connected). Run by settle(). */
 function maybeEarlyReveal(c: Ctx): void {
   const s = c.s;
   if (s.phase !== "round" || !s.game) return;

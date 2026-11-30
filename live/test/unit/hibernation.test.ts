@@ -3,22 +3,29 @@
  * after EVERY event. Each event (a connect, a message, a close, an alarm) runs on a fresh
  * OpenHouseShell that load()s from storage plus the sockets still open (their attachments), as
  * workerd does after an idle eviction. An alarm is cleared before its wake runs (on Cloudflare,
- * getAlarm() is null inside the handler unless it was set again). Clients heartbeat: the edge
- * answers them (ws.hb) without waking the object.
+ * getAlarm() is null inside the handler unless it was set again). That is the worst case: on
+ * workerd the constructor's load() still sees the pending alarm and only the handler sees null
+ * (measured with `wrangler dev`, review 3); shell.alarm() sets the next alarm once either way.
+ * Clients heartbeat: the edge answers them (ws.hb) without waking the object.
  *
  * Closing sockets: whether workerd still lists a socket in getWebSockets() during the wake its
  * close event causes is not something the shell may depend on, so drops run both ways.
+ *
+ * Review 3 (the presence invariant, shell.ts persist()): every drop and every reconnect that
+ * clears one is written, so a wake or a restart never acts on a stale `offlineSince` /
+ * `emptySince`. Its three repros are in "review 3" below.
  */
 import { describe, expect, it } from "vitest";
 import { FakeCtx, FakeWs, T0, fixtureDealer } from "../helpers";
 import { OpenHouseShell, type ShellDeps } from "../../src/shell";
-import { COUNTDOWN_MS, HOST_OFFLINE_MS, IDLE_EXPIRE_MS, LOBBY_OFFLINE_MS, MAX_AGE_MS, type ClientMsg, type ServerMsg } from "../../src/protocol";
+import { COUNTDOWN_MS, DEAL_DEADLINE_MS, HOST_OFFLINE_MS, IDLE_EXPIRE_MS, LOBBY_OFFLINE_MS, MAX_AGE_MS, type ClientMsg, type ServerMsg } from "../../src/protocol";
 import type { EngineState } from "../../src/engine";
+import type { Dealer } from "../../src/dealer";
 import type { Player } from "../../src/ticket";
 
 const DAY = 24 * 3600_000;
 
-function hib() {
+function hib(opts: { dealer?: Dealer } = {}) {
   const ctx = new FakeCtx();
   const clock = { now: T0 };
   let n = 0;
@@ -27,7 +34,7 @@ function hib() {
   const deps: ShellDeps = {
     now: () => clock.now,
     id: () => `id${++n}`,
-    dealer: fixtureDealer(),
+    dealer: opts.dealer ?? fixtureDealer(),
     persistResults: false,
     env: "test",
     count: (u) => units.push({ at: clock.now, u }),
@@ -43,13 +50,16 @@ function hib() {
       return this.msgs().map((msg, i) => ({ at: this.times[i], msg }));
     }
   }
-  /** one event on a freshly woken instance: nothing from the previous one survives */
-  const event = async (fn: (s: OpenHouseShell) => Promise<void>) => {
+  /**
+   * one event on a freshly woken instance: nothing from the previous one survives. `settle: false`
+   * = the instance is evicted with its dealer call still in flight (the call is lost).
+   */
+  const event = async (fn: (s: OpenHouseShell) => Promise<void>, settle = true) => {
     const s = new OpenHouseShell(ctx, deps);
     wakes++;
     await s.load();
     await fn(s);
-    await s.settled();
+    if (settle) await s.settled();
     return s;
   };
   const player = (pk: string, name: string, host: boolean): Player => ({ code: "K7Q4XM", pk, name, si: pk.startsWith("u:"), host });
@@ -67,7 +77,7 @@ function hib() {
       await event((s) => s.connect(ws, player(pk, name, host), true));
       return ws;
     },
-    send: (ws: Ws, m: ClientMsg) => event((s) => s.message(ws, JSON.stringify(m))),
+    send: (ws: Ws, m: ClientMsg, settle = true) => event((s) => s.message(ws, JSON.stringify(m)), settle),
     /** the client goes away; workerd delivers webSocketClose (waking the object) */
     async drop(ws: Ws, listedDuringWake: boolean) {
       if (!listedDuringWake) ws.close(1006);
@@ -113,10 +123,11 @@ describe.each([
     h.clock.now += 5_000;
     await h.drop(a, listed); // the refresh: the drop is written with the lobby-prune alarm ...
     h.clock.now += 1_000;
-    const a2 = await h.join("u:host", "Avery", true); // ... the reconnect is not
+    const a2 = await h.join("u:host", "Avery", true); // ... and so is the reconnect that clears it
     expect(a2.last("welcome")!.you).toBe(hostId);
-    expect(h.stored()!.players[0].offlineSince).not.toBeNull(); // storage still says offline
-    await h.advance(70_000); // the stored prune deadline fires on a fresh instance
+    expect(h.stored()!.players[0].offlineSince).toBeNull();
+    expect(h.stored()!.timers.lobbyPrune).toBeUndefined();
+    await h.advance(70_000); // the prune alarm the drop set fires early on a fresh instance: nothing due
     expect(ids(h.stored())).toEqual([hostId]);
     const before = a2.sent.length;
     await h.send(a2, { type: "set_settings", settings: { rounds: 3 } });
@@ -128,20 +139,46 @@ describe.each([
     expect(rosterOf(a2.last("players")!)).toEqual(["Avery*", "Blake"]);
   });
 
-  it("finding 1, mid-game: the host refreshes during a round; the stored host check doesn't move host and the round timer still reveals to everyone", async () => {
-    const h = hib();
+  // Bites the engine's resume-before-timers order (engine.ts reduce): with it reverted (timers
+  // fired first, then onResume), the deal-deadline wake below sends nobody the lobby snapshot,
+  // because storage holds no socket ids and nobody is on a socket until resume runs.
+  it("finding 1, mid-game: the host refreshes in the countdown and the deal never lands; the deadline wake puts every live socket (the host's new one too) back in the lobby; then a refresh mid-round doesn't move host and the round still reveals to everyone", async () => {
+    let deals = 0;
+    const fixture: Dealer = fixtureDealer();
+    // the first deal hangs: its instance is evicted with the call in flight (the call is lost)
+    const dealer: Dealer = {
+      deal: (req, sig) => (++deals === 1 ? new Promise(() => {}) : fixture.deal(req, sig)),
+      postResults: (p, sig) => fixture.postResults(p, sig),
+      postStatus: (p, sig) => fixture.postStatus(p, sig),
+    };
+    const h = hib({ dealer });
     const a = await h.join("u:host", "Avery", true);
     const b = await h.join("a:b", "Blake");
     const hostId = a.last("welcome")!.you;
     await h.send(a, { type: "set_settings", settings: { rounds: 2, timerSec: 30 } });
-    await h.send(a, { type: "start" });
+    await h.send(a, { type: "start" }, false);
+    expect(h.stored()!.phase).toBe("countdown");
+    h.clock.now += 1_000;
+    await h.drop(a, listed); // the refresh, in the countdown
+    h.clock.now += 1_000;
+    let a2 = await h.join("u:host", "Avery", true);
+    const tRefresh = h.clock.now;
+    await h.advance(DEAL_DEADLINE_MS); // countdownEnd (not dealt: nothing), then the deal deadline
+    expect(h.stored()!.phase).toBe("lobby");
+    for (const w of [a2, b]) {
+      const since = w.timed().filter((f) => f.at > tRefresh).map((f) => (f.msg.type === "error" ? `error:${f.msg.code}` : f.msg.type === "snapshot" ? `snapshot:${f.msg.phase}` : f.msg.type));
+      expect(since).toEqual(["error:deal_failed", "snapshot:lobby"]);
+    }
+    expect(h.stored()!.hostId).toBe(hostId);
+    // a second start deals; a refresh mid-round: the host check doesn't move host
+    await h.send(a2, { type: "start" });
     await h.advance(COUNTDOWN_MS);
     expect(b.last("round_start")!.n).toBe(1);
     h.clock.now += 2_000;
-    await h.drop(a, listed); // host check stored for +15 s
+    await h.drop(a2, listed); // host check for +15 s
     h.clock.now += 1_000;
-    const a2 = await h.join("u:host", "Avery", true);
-    await h.advance(40_000); // the host check, then roundEnd, each on a fresh instance
+    a2 = await h.join("u:host", "Avery", true);
+    await h.advance(40_000); // the early host-check alarm, then roundEnd, each on a fresh instance
     expect(h.stored()!.hostId).toBe(hostId);
     expect(a2.last("reveal")!.n).toBe(1);
     expect(b.last("reveal")!.n).toBe(1);
@@ -270,5 +307,162 @@ describe("finding 2: a drop storage never heard of", () => {
     await h.advance(MAX_AGE_MS);
     expect(h.stored()).toMatchObject({ expired: true });
     expect(h.spent()).toBeLessThanOrEqual(12);
+  });
+});
+
+/**
+ * Review 3, finding 1: skipping the write of a reconnect left a stale drop in storage, and the
+ * next wake or restart acted on it. The presence invariant (shell.ts persist()) writes every
+ * presence change, so each of these reads the presence storage really had.
+ */
+describe("review 3: presence facts are written whenever they change", () => {
+  for (const first of ["guest", "host"] as const) {
+    it(`(a) the host refreshes, 70 s later the worker restarts, the ${first} reconnects first: the host keeps the seat and the host role`, async () => {
+      const h = hib();
+      const t0 = h.clock.now;
+      const a = await h.join("u:host", "Avery", true);
+      const b = await h.join("a:b", "Blake");
+      const hostId = a.last("welcome")!.you;
+      const guestId = b.last("welcome")!.you;
+      h.clock.now = t0 + 5_000;
+      await h.drop(a, true); // the refresh ...
+      h.clock.now = t0 + 6_000;
+      await h.join("u:host", "Avery", true); // ... and its reconnect, written
+      expect(h.stored()!.players.find((p) => p.id === hostId)!.offlineSince).toBeNull();
+      await h.advance(70_000);
+      h.ctx.restart(); // a deploy: every socket gone, no close events
+      h.clock.now += 1_000;
+      const order = first === "guest" ? (["a:b", "u:host"] as const) : (["u:host", "a:b"] as const);
+      const back: Record<string, Awaited<ReturnType<typeof h.join>>> = {};
+      for (const pk of order) {
+        back[pk] = await h.join(pk, pk === "u:host" ? "Avery" : "Blake", pk === "u:host");
+        h.clock.now += 1_000;
+      }
+      expect(back["u:host"].last("welcome")!.you).toBe(hostId);
+      expect(back["a:b"].last("welcome")!.you).toBe(guestId);
+      expect(back["u:host"].last("welcome")!.snapshot.hostId).toBe(hostId);
+      expect(h.stored()!.hostId).toBe(hostId);
+      expect(back["a:b"].msgs().filter((m) => m.type === "host")).toEqual([]);
+      // and nobody is pruned or replaced later on
+      await h.advance(LOBBY_OFFLINE_MS + HOST_OFFLINE_MS);
+      expect(ids(h.stored())).toEqual([hostId, guestId]);
+      expect(h.stored()!.hostId).toBe(hostId);
+    });
+  }
+
+  it("(b) a solo host refreshes once, sits connected 3 h, then the worker restarts: not expired, same seat", async () => {
+    const h = hib();
+    const t0 = h.clock.now;
+    const a = await h.join("u:host", "Avery", true);
+    const hostId = a.last("welcome")!.you;
+    h.clock.now = t0 + 5_000;
+    await h.drop(a, true); // empty: emptySince written ...
+    expect(h.stored()!.emptySince).toBe(t0 + 5_000);
+    h.clock.now = t0 + 6_000;
+    await h.join("u:host", "Avery", true); // ... and cleared by the reconnect, written
+    expect(h.stored()!.emptySince).toBeNull();
+    await h.advance(3 * 3600_000);
+    expect(h.stored()!.expired).toBe(false);
+    h.ctx.restart();
+    h.clock.now += 1_000;
+    const a3 = await h.join("u:host", "Avery", true);
+    expect(a3.closedWith).toBeNull();
+    expect(a3.last("welcome")!.you).toBe(hostId);
+    expect(h.stored()).toMatchObject({ expired: false, emptySince: null });
+    // the restart's wake dated the drop at the wake: the idle clock runs from there, not from t0+5 s
+    a3.close(1006);
+    await h.event((s) => s.close(a3));
+    await h.advance(IDLE_EXPIRE_MS - 1);
+    expect(h.stored()!.expired).toBe(false);
+    await h.advance(1);
+    expect(h.stored()!.expired).toBe(true);
+  });
+
+  it("(b') the same solo host, 3 h later the socket blips (no restart): not expired, same seat", async () => {
+    for (const listed of [true, false]) {
+      const h = hib();
+      const t0 = h.clock.now;
+      const a = await h.join("u:host", "Avery", true);
+      const hostId = a.last("welcome")!.you;
+      h.clock.now = t0 + 5_000;
+      await h.drop(a, true);
+      h.clock.now = t0 + 6_000;
+      const a2 = await h.join("u:host", "Avery", true);
+      await h.advance(3 * 3600_000);
+      await h.drop(a2, listed);
+      expect(h.stored()!.expired).toBe(false);
+      h.clock.now += 2_000;
+      const a3 = await h.join("u:host", "Avery", true);
+      expect(a3.closedWith).toBeNull();
+      expect(a3.last("welcome")!.you).toBe(hostId);
+    }
+  });
+
+  for (const listed of [true, false]) {
+    it(`(c) a guest drops, reconnects, drops again 22 s after the first drop: pruned 60 s after the SECOND drop (closing socket ${listed ? "listed" : "gone"} during its wake)`, async () => {
+      const h = hib();
+      const t0 = h.clock.now;
+      const a = await h.join("u:host", "Avery", true);
+      let b = await h.join("a:b", "Blake");
+      const bId = b.last("welcome")!.you;
+      h.clock.now = t0 + 1_000;
+      await h.drop(b, listed); // drop 1: prune alarm at t0 + 61 s
+      h.clock.now = t0 + 5_000;
+      b = await h.join("a:b", "Blake");
+      expect(b.last("welcome")!.you).toBe(bId);
+      h.clock.now = t0 + 23_000;
+      await h.drop(b, listed); // drop 2, inside drop 1's window
+      expect(h.stored()!.players.find((p) => p.id === bId)!.offlineSince).toBe(t0 + 23_000);
+      await h.advance(t0 + 83_000 - 1 - h.clock.now); // drop 1's deadline (t0 + 61 s) passes on a wake
+      expect(ids(h.stored())).toContain(bId);
+      await h.advance(1);
+      expect(ids(h.stored())).not.toContain(bId);
+      const frames = a.timed().filter((f) => f.msg.type === "players").map((f) => [f.at - t0, rosterOf(f.msg as Extract<ServerMsg, { type: "players" }>)]);
+      expect(frames).toEqual([
+        [0, ["Avery*", "Blake"]],
+        [1_000, ["Avery*", "Blake(off)"]],
+        [5_000, ["Avery*", "Blake"]],
+        [23_000, ["Avery*", "Blake(off)"]],
+        [83_000, ["Avery*"]],
+      ]);
+    });
+  }
+});
+
+describe("review 3, finding 2: an alarm wake sets the alarm once", () => {
+  it("the host-check wake (the host moves, the lobby prune stays pending): 1 state row + 1 setAlarm", async () => {
+    const h = hib();
+    const t0 = h.clock.now;
+    const a = await h.join("u:host", "Avery", true);
+    const b = await h.join("a:b", "Blake");
+    h.clock.now = t0 + 5_000;
+    await h.drop(a, true); // host check at +15 s, lobby prune at +60 s
+    const rows = h.ctx.storage.rowsWritten;
+    const sets = h.ctx.storage.alarmSets;
+    await h.advance(HOST_OFFLINE_MS); // getAlarm() is null in the handler: load() re-arms, alarm() must not again
+    expect(h.stored()!.hostId).toBe(b.last("welcome")!.you);
+    expect(h.ctx.storage.alarmSets - sets).toBe(1);
+    expect(h.ctx.storage.rowsWritten - rows).toBe(2);
+    expect(h.ctx.storage.alarm).toBe(t0 + 5_000 + LOBBY_OFFLINE_MS);
+    // the prune wake still comes, on time
+    await h.advance(LOBBY_OFFLINE_MS - HOST_OFFLINE_MS);
+    expect(ids(h.stored())).toEqual([b.last("welcome")!.you]);
+  });
+
+  it("an early wake with nothing due writes no state and sets the alarm once", async () => {
+    const h = hib();
+    const t0 = h.clock.now;
+    await h.join("u:host", "Avery", true);
+    let b = await h.join("a:b", "Blake");
+    h.clock.now = t0 + 1_000;
+    await h.drop(b, true); // prune alarm at +61 s
+    h.clock.now = t0 + 2_000;
+    b = await h.join("a:b", "Blake");
+    const rows = h.ctx.storage.rowsWritten;
+    const sets = h.ctx.storage.alarmSets;
+    await h.advance(60_000); // the alarm fires early: nothing due, re-armed for the max age
+    expect(h.ctx.storage.alarmSets - sets).toBe(1);
+    expect(h.ctx.storage.rowsWritten - rows).toBe(1);
+    expect(h.ctx.storage.alarm).toBe(t0 + MAX_AGE_MS);
   });
 });

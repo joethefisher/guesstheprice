@@ -4,13 +4,15 @@
  * evicted from memory while its sockets stay open; the next event (an alarm, a message) runs a
  * fresh instance that rebuilds itself from storage + the sockets' attachments.
  *
- *  1. The host refreshes (a drop + a reconnect; the reconnect is not written), then 75 s of quiet:
- *     the lobby-prune alarm stored by the drop fires on a fresh instance. The host must still be
- *     the host: `set_settings` answers, and a guest joining after sees the right roster.
+ *  1. The host refreshes (a drop + a reconnect, both written), then 75 s of quiet: the lobby-prune
+ *     alarm the drop set fires (early) on a fresh instance. The host must still be the host:
+ *     `set_settings` answers, and a guest joining after sees the right roster.
  *  2. A guest goes away 22 s in: one `players` frame (offline), then one without them at the
  *     60 s lobby deadline after the drop, and nothing after (no frame per wake, no re-dating).
  *  3. The same with the host refreshing first, so the guest's drop does not move the alarm (the
  *     drop that used to stay unwritten): the deadline still holds, and the host stays.
+ *  4. A guest drops, reconnects, and drops again 22 s after the first drop (review 3, finding 1c):
+ *     pruned 60 s after the SECOND drop, not at the first drop's deadline.
  *
  * Local `wrangler dev` by default (about 2.5 min, the three run concurrently); against LIVE_URL
  * only with LIVE_SLOW=1 (it keeps a staging window open that long).
@@ -43,7 +45,7 @@ describe.runIf(SLOW)(`hibernation @ ${BASE}`, () => {
     const wa = await a.next("welcome");
     a.ws.close(); // the refresh: a drop (written with the lobby-prune alarm) ...
     await a.closeWait();
-    const a2 = await Client.connect(code, "u:hib1-host", "Avery", { host: true }); // ... and an unwritten reconnect
+    const a2 = await Client.connect(code, "u:hib1-host", "Avery", { host: true }); // ... and its reconnect (written)
     const wa2 = await a2.next("welcome");
     expect(wa2.you).toBe(wa.you);
     a2.startHeartbeat();
@@ -119,6 +121,35 @@ describe.runIf(SLOW)(`hibernation @ ${BASE}`, () => {
     // the host is still the host and still answered
     a2.send({ type: "set_settings", settings: { rounds: 4 } });
     await a2.next("settings", (m) => m.settings.rounds === 4, 10_000);
+    expect(gone.msg.type === "players" && gone.msg.hostId).toBe(wa.you);
+  }, 240_000);
+
+  it.concurrent("4. a guest drops at 2 s, is back at 6 s, drops again at 24 s: pruned 60 s after the second drop", async () => {
+    const code = generateCode();
+    const a = await Client.connect(code, "u:hib4-host", "Avery", { host: true });
+    const wa = await a.next("welcome");
+    a.startHeartbeat();
+    let b = await Client.connect(code, "a:hib4-guest", "Blake");
+    const wb = await b.next("welcome");
+    const t0 = Date.now();
+    await sleep(2_000);
+    b.ws.close(); // drop 1: the prune alarm at +60 s from here
+    await b.closeWait();
+    await sleep(Math.max(0, t0 + 6_000 - Date.now()));
+    b = await Client.connect(code, "a:hib4-guest", "Blake");
+    expect((await b.next("welcome")).you).toBe(wb.you);
+    b.startHeartbeat();
+    await sleep(Math.max(0, t0 + 24_000 - Date.now()));
+    b.stopHeartbeat();
+    b.ws.close(); // drop 2, inside drop 1's window
+    await b.closeWait();
+    const tGone = Date.now();
+    const gone = await a.until(() => a.frames.find((f) => f.at >= tGone && f.msg.type === "players" && !f.msg.players.some((p) => p.id === wb.you)), "Blake pruned", 120_000);
+    const after = gone.at - tGone;
+    log(`4: Blake's second drop at ${((tGone - t0) / 1000).toFixed(1)} s, pruned ${(after / 1000).toFixed(1)} s after it`);
+    log(`4: host's players frames: ${timeline(a, t0).join(" | ")}`);
+    expect(after).toBeGreaterThanOrEqual(LOBBY_OFFLINE_MS - 1_000);
+    expect(after).toBeLessThan(LOBBY_OFFLINE_MS + 8_000);
     expect(gone.msg.type === "players" && gone.msg.hostId).toBe(wa.you);
   }, 240_000);
 });
