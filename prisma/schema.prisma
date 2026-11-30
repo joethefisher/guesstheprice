@@ -118,6 +118,12 @@ model Game {
   // sha256(ip|dailyNumber|IP_HASH_SALT); nulled after 30 days
   ipHash             String?
 
+  // ── Open House (gameType "openhouse"), spec multiplayer §7 ──
+  // One row per participant who guessed at least once, written by the
+  // results route. Null for every other game type.
+  openHouseGameId String?
+  openHouseGame   OpenHouseGame? @relation(fields: [openHouseGameId], references: [id], onDelete: SetNull)
+
   user            User?     @relation(fields: [userId], references: [id], onDelete: SetNull)
   rounds          Round[]
 
@@ -130,6 +136,53 @@ model Game {
   @@unique([dailyNumber, playerKey])
   // Histogram + percentile reads.
   @@index([dailyNumber, counted, completedAt, totalScore])
+  // Idempotent Open House results write: one Game per (game, player). Its
+  // leading column also serves lookups by openHouseGameId, so no separate
+  // index. NULLs never collide, so every other game type is unaffected.
+  @@unique([openHouseGameId, playerKey])
+}
+
+// An Open House: a host's invite code and settings (spec multiplayer §7).
+// Live, in-progress state lives only in the worker's Durable Object; this row
+// is the code registry, the expiry and the status the worker reports.
+model OpenHouse {
+  id              String          @id @default(cuid())
+  // 6-char invite code (src/lib/open-house/codes.ts). Never reused.
+  code            String          @unique
+  // creator playerKey "u:<id>" | "a:<pid>". Server-only.
+  hostKey         String
+  createdByUserId String?
+  // validated by Settings (src/lib/open-house/protocol.ts)
+  settings        Json
+  // lobby | playing | finished | expired
+  status          String          @default("lobby")
+  createdAt       DateTime        @default(now())
+  lastActiveAt    DateTime        @default(now())
+  expiresAt       DateTime
+  games           OpenHouseGame[]
+
+  @@index([expiresAt])
+}
+
+// One deal: a game inside an Open House (seq 1 = first game, 2+ = rematches).
+model OpenHouseGame {
+  id          String    @id @default(cuid())
+  openHouseId String
+  openHouse   OpenHouse @relation(fields: [openHouseId], references: [id], onDelete: Cascade)
+  seq         Int
+  // settings snapshot at the deal, plus env ("production" | "staging")
+  settings    Json
+  listingIds  String[]
+  // listPrice snapshot, same order as listingIds. SERVER-ONLY: never
+  // serialize to a client; always read OpenHouseGame with an explicit select.
+  answers     Int[]
+  startedAt   DateTime  @default(now())
+  completedAt DateTime?
+  // final snapshot (names, totals, per-round results). No playerKeys.
+  standings   Json?
+  games       Game[]
+
+  @@unique([openHouseId, seq])
 }
 
 // The frozen 7-house set for one daily. Written once per day by the first

@@ -5,6 +5,7 @@ import { prisma } from "@/lib/db";
 import { answerPrice } from "@/lib/answer-price";
 import { scoreGuess, accuracyFromGuess } from "@/lib/scoring";
 import { getReaction, getSubReaction } from "@/lib/reactions";
+import { IN_LIVE_GAME, liveOpenHouseListings } from "@/lib/open-house/guard";
 
 export const dynamic = "force-dynamic";
 
@@ -32,6 +33,19 @@ export async function POST(req: NextRequest) {
   }
 
   const { listingId, guess, gameId, roundNumber } = parsed.data;
+
+  // Open House oracle closure (spec multiplayer §9.2): never score a house that is in a live
+  // game. 409 is the existing "can't score this listing" contract, so free play swaps in
+  // another home. Inactive (null, no store call) while FEATURE_OPEN_HOUSE is off.
+  let live: Set<string> | null;
+  try {
+    live = await liveOpenHouseListings([listingId]);
+  } catch {
+    return NextResponse.json({ error: "guard unavailable" }, { status: 503 });
+  }
+  if (live?.has(listingId)) {
+    return NextResponse.json(IN_LIVE_GAME, { status: 409 });
+  }
 
   const listing = await prisma.listing.findUnique({
     where: { id: listingId },

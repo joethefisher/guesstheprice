@@ -3,6 +3,7 @@ import { z } from "zod";
 import { Prisma } from "@prisma/client";
 import { auth } from "@/lib/auth";
 import { prisma } from "@/lib/db";
+import { liveOpenHouseListings } from "@/lib/open-house/guard";
 
 export const dynamic = "force-dynamic";
 
@@ -83,6 +84,15 @@ export async function POST(req: NextRequest) {
   const existingSet = new Set(existing.map((e) => e.listingId));
   const listingMap = new Map(listings.map((l) => [l.id, l.listPrice]));
 
+  // Open House oracle closure, same rule as POST /api/saved: a house in a live game is
+  // migrated without a price. Null (no store call) while FEATURE_OPEN_HOUSE is off.
+  let live: Set<string> | null;
+  try {
+    live = await liveOpenHouseListings(items.filter((i) => i.guess != null).map((i) => i.listingId));
+  } catch {
+    return NextResponse.json({ error: "migration failed" }, { status: 503 });
+  }
+
   let available = Math.max(0, MAX_SAVES_PER_USER - count);
   let migrated = 0;
   let skipped = 0;
@@ -105,7 +115,7 @@ export async function POST(req: NextRequest) {
     }
     available--;
     migrated++;
-    const hasScore = item.guess != null;
+    const hasScore = item.guess != null && !(live?.has(item.listingId) ?? false);
     ops.push(
       prisma.savedHome.create({
         data: {

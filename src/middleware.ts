@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { Ratelimit } from "@upstash/ratelimit";
 import { Redis } from "@upstash/redis/cloudflare";
+import { openHouseBucket, type OpenHouseBucket } from "@/lib/open-house/buckets";
 
 const RL_ENABLED = !!(
   process.env.UPSTASH_REDIS_REST_URL &&
@@ -32,6 +33,12 @@ const RATE_LIMITS = {
   // handful of attempts covers typos + retries. Higher and it becomes a
   // waitlist-flooding vector.
   notify:   { count: 3,  window: "60 s" as const },
+  // Open House public routes (spec multiplayer §8). Create is tight (each one is a DB row
+  // and a 24 h invite code); preview backs the join page + OG card; a ticket is fetched
+  // before every (re)connect.
+  ohCreate:  { count: 5,  window: "10 m" as const },
+  ohPreview: { count: 30, window: "60 s" as const },
+  ohTicket:  { count: 20, window: "60 s" as const },
 };
 
 function makeLimiter(name: keyof typeof RATE_LIMITS) {
@@ -50,6 +57,11 @@ const limiterBatch = makeLimiter("batch");
 const limiterLogin = makeLimiter("login");
 const limiterSignup = makeLimiter("signup");
 const limiterNotify = makeLimiter("notify");
+const OPEN_HOUSE_LIMITERS: Record<OpenHouseBucket, Ratelimit | null> = {
+  create: makeLimiter("ohCreate"),
+  preview: makeLimiter("ohPreview"),
+  ticket: makeLimiter("ohTicket"),
+};
 
 export const config = {
   matcher: [
@@ -65,6 +77,8 @@ export const config = {
     "/api/auth/:path*",
     "/api/saved/:path*",
     "/api/notify/:path*",
+    "/api/open-house",
+    "/api/open-house/:path*",
   ],
 };
 
@@ -101,6 +115,18 @@ export async function middleware(req: NextRequest) {
   if (path.startsWith("/api/auth/")) {
     if (!limiterLogin) return NextResponse.next();
     const { success } = await limiterLogin.limit(ip);
+    if (!success) return NextResponse.json({ error: "Too many requests" }, { status: 429 });
+    return NextResponse.next();
+  }
+
+  // Open House: dark (FEATURE_OPEN_HOUSE unset) = no limiter call at all; every route 404s.
+  if (path === "/api/open-house" || path.startsWith("/api/open-house/")) {
+    const flag = process.env.FEATURE_OPEN_HOUSE?.trim();
+    if (flag !== "1" && flag !== "staff") return NextResponse.next();
+    const bucket = openHouseBucket(path, req.method);
+    const limiter = bucket ? OPEN_HOUSE_LIMITERS[bucket] : null;
+    if (!limiter) return NextResponse.next();
+    const { success } = await limiter.limit(ip);
     if (!success) return NextResponse.json({ error: "Too many requests" }, { status: 429 });
     return NextResponse.next();
   }
