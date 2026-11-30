@@ -161,7 +161,12 @@ html, body {
 }
 
 /* No horizontal scroll on mobile. */
-html, body { overflow-x: hidden; }
+/* Body uses clip, not hidden: overflow-x: hidden on body makes it a scroll
+   container (overflow-y computes to auto), which stops position: sticky from
+   pinning to the viewport (the game's action row). Browsers without clip keep
+   the hidden fallback. */
+html { overflow-x: hidden; }
+body { overflow-x: hidden; overflow-x: clip; }
 
 button, input, select, textarea {
   font-family: inherit;
@@ -515,4 +520,15 @@ img { display: block; max-width: 100%; }
     transition-duration: 0.01ms !important;
     animation-iteration-count: 1 !important;
   }
+}
+
+/* ─── Pinned action row (game screens, below lg) ─────────────
+   Flat fill (sky by day, night in the daily), safe-area padding, no blur,
+   no shadow. Sticky inside its column so it stays on screen while the
+   sign and slider fit above it. */
+.action-dock {
+  padding-bottom: max(12px, env(safe-area-inset-bottom));
+}
+@media (min-width: 1024px) {
+  .action-dock { padding-bottom: 0; }
 }

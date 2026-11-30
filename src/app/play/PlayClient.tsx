@@ -13,6 +13,7 @@ import { ForSaleSign } from "@/components/brand/ForSaleSign";
 import { FlapBoard, boardPrice } from "@/components/brand/FlapBoard";
 import { RevealRiders } from "@/components/RevealRiders";
 import { useMediaQuery } from "@/components/brand/useMediaQuery";
+import { useHeroFlapSize } from "@/components/brand/useHeroFlapSize";
 import {
   planReveal,
   useRevealClock,
@@ -73,6 +74,9 @@ export default function PlayClient({ initialListing }: Props) {
   // Short notice shown after an unplayable (409) listing was swapped out.
   const [swapNotice, setSwapNotice] = useState<string | null>(null);
   const [reveal, setReveal] = useState<RoundResult | null>(null);
+  // The guess being scored. Set on tap so the controls drop away and the
+  // "You" rider hangs before /api/score answers; the slap waits for it.
+  const [pendingGuess, setPendingGuess] = useState<number | null>(null);
   const [guessTab, setGuessTab] = useState<GuessTab>("slider");
   const [typeInput, setTypeInput] = useState("");
   // Bumped per reveal so the beat clock restarts each round.
@@ -150,9 +154,10 @@ export default function PlayClient({ initialListing }: Props) {
     setScoreError(null);
     setSwapNotice(null);
     let swapped = false;
+    const finalGuess =
+      guessTab === "type" ? parsePrice(typeInput) ?? guess : guess;
+    setPendingGuess(finalGuess);
     try {
-      const finalGuess =
-        guessTab === "type" ? parsePrice(typeInput) ?? guess : guess;
       const scoreBody: Record<string, unknown> = { listingId: listing.id, guess: finalGuess };
       if (gameIdRef.current) {
         scoreBody.gameId = gameIdRef.current;
@@ -208,6 +213,7 @@ export default function PlayClient({ initialListing }: Props) {
       setScoreError("Couldn't score your guess. Please try again.");
     } finally {
       setSubmitting(false);
+      setPendingGuess(null);
       // In finally: the 409 branch returns early from the try.
       if (swapped) fetchListing(usedIds);
     }
@@ -320,6 +326,7 @@ export default function PlayClient({ initialListing }: Props) {
   const bulbs = reveal && plan ? bullseyeBulbs(t, plan, isBullseye) : null;
   const revealing = !!reveal && !!plan && t >= 0 && t < plan.end;
   const desktop = useMediaQuery("(min-width: 1024px)");
+  const flapSize = useHeroFlapSize();
 
   // Sway: the sign swings on its hooks while you drag, up to 1.5deg,
   // proportional to drag speed, settling in 300ms when you stop.
@@ -379,7 +386,6 @@ export default function PlayClient({ initialListing }: Props) {
   }
   if (!listing) return null;
 
-  const town = `${listing.neighborhood ? `${listing.neighborhood}, ` : ""}${listing.city}, ${listing.state}`;
   const totalScore = history.reduce((s, r) => s + r.score, 0);
 
   return (
@@ -390,6 +396,9 @@ export default function PlayClient({ initialListing }: Props) {
         <div className="flex items-center gap-3 md:gap-5 min-w-0">
           <Wordmark variant="mark" />
           <RoundPill current={roundIdx + 1} total={TOTAL_ROUNDS} />
+          <span className="lg:hidden">
+            <YearSoldPill year={listing.yearSold} compact />
+          </span>
           <div className="hidden sm:flex items-center gap-2">
             <ComboFlame key={combo} combo={combo} />
             {streak > 0 && <StreakFlame count={streak} />}
@@ -427,16 +436,20 @@ export default function PlayClient({ initialListing }: Props) {
         onClick={revealing ? skip : undefined}
       >
         <div className="lg:sticky lg:top-4">
-          <PhotoCarousel photos={listing.photos} caption={town} />
+          <PhotoCarousel photos={listing.photos} caption={`${listing.city}, ${listing.state}`} />
         </div>
 
         <div className="flex flex-col mt-4 lg:mt-0 min-w-0">
-          {/* Facts row */}
-          <div className="flex items-center justify-between gap-3 mb-3">
+          {/* Title row: desktop only. On phones the title is read by screen
+              readers and "Sold 2025" sits in the header, so the sign, the
+              slider and the button fit one screen. */}
+          <div className="mb-3 flex items-center justify-between gap-3 max-lg:sr-only">
             <h1 className="text-[17px] leading-6 font-extrabold text-ink m-0 min-w-0 truncate lg:text-title">
               {listing.homeType ? formatHomeType(listing.homeType) : "Home"} in {listing.city}
             </h1>
-            <YearSoldPill year={listing.yearSold} />
+            <span className="max-lg:hidden">
+              <YearSoldPill year={listing.yearSold} />
+            </span>
           </div>
           <FactsRow className="card py-2.5">
             <Stat icon={Icon.Bed} label="beds" value={listing.beds === 0 ? "Studio" : listing.beds} />
@@ -452,6 +465,7 @@ export default function PlayClient({ initialListing }: Props) {
               testId="for-sale-sign"
               className="w-full max-w-[400px] lg:max-w-[520px]"
               large={desktop}
+              flapSize={flapSize}
               sway={sway}
               sold={reveal ? (reduced ? "on" : "slap") : "none"}
               soldDelay={plan ? plan.slapStart / 1000 : 0}
@@ -465,7 +479,7 @@ export default function PlayClient({ initialListing }: Props) {
                 <FlapBoard
                   text={board.text}
                   spin={board.spin}
-                  size={desktop ? "xxl" : "xl"}
+                  size={flapSize}
                   testId="price-board"
                   label={reveal ? `Listed at ${formatPrice(reveal.actualPrice)}` : hasInteracted ? `Your guess ${formatPrice(displayGuess)}` : "No guess yet"}
                 />
@@ -473,13 +487,15 @@ export default function PlayClient({ initialListing }: Props) {
               riders={
                 reveal && plan ? (
                   <RevealRiders result={reveal} t={t} plan={plan} />
+                ) : pendingGuess != null ? (
+                  <RevealRiders result={{ guess: pendingGuess }} t={reduced ? Number.POSITIVE_INFINITY : 0} plan={null} />
                 ) : null
               }
             />
           </div>
 
           <AnimatePresence mode="wait" initial={false}>
-            {!reveal ? (
+            {!reveal && pendingGuess == null ? (
               <motion.div
                 key="controls"
                 initial={{ opacity: 0, y: 8 }}
@@ -488,24 +504,19 @@ export default function PlayClient({ initialListing }: Props) {
                 transition={{ duration: 0.16, ease: [0.2, 0, 0, 1] }}
                 className="flex flex-col"
               >
-                {/* Mode tabs: slider or type a number */}
-                <div className="mt-5 grid grid-cols-2 gap-1 rounded-[10px] bg-surface p-1 shadow-[0_3px_0_var(--noon)]" role="tablist" aria-label="How to guess">
-                  {(["slider", "type"] as GuessTab[]).map((tab) => (
-                    <button
-                      key={tab}
-                      role="tab"
-                      aria-selected={guessTab === tab}
-                      onClick={() => setGuessTab(tab)}
-                      className={`h-9 rounded-[7px] text-[13px] font-bold cursor-pointer transition-colors duration-150 ${
-                        guessTab === tab ? "bg-ink text-sign-cream" : "bg-transparent text-muted hover:text-ink"
-                      }`}
-                    >
-                      {tab === "slider" ? "Slider" : "Type a number"}
-                    </button>
-                  ))}
+                {/* One small toggle above the slider: type a number instead */}
+                <div className="mt-2 flex h-7 items-center justify-end">
+                  <button
+                    type="button"
+                    onClick={() => setGuessTab(guessTab === "slider" ? "type" : "slider")}
+                    aria-pressed={guessTab === "type"}
+                    className="h-7 rounded-[6px] px-2 text-[13px] font-bold text-ink underline decoration-hairline underline-offset-4 hover:decoration-ink cursor-pointer"
+                  >
+                    {guessTab === "slider" ? "Type it" : "Use the slider"}
+                  </button>
                 </div>
 
-                <div className="mt-3">
+                <div>
                   {guessTab === "slider" ? (
                     <PriceSlider
                       value={guess}
@@ -526,41 +537,13 @@ export default function PlayClient({ initialListing }: Props) {
                       }}
                       placeholder="Enter price (e.g. 1250000)"
                       aria-label="Enter your price guess"
+                      autoFocus
                       className="num w-full h-[52px] px-4 rounded-[10px] bg-surface text-[22px] text-ink outline-none shadow-[0_3px_0_var(--noon)] placeholder:font-words placeholder:text-[15px] placeholder:font-medium placeholder:text-muted focus:shadow-[inset_0_0_0_2px_var(--ink)]"
                     />
                   )}
                 </div>
-
-                {/* CTA row */}
-                <div className="flex flex-col gap-3 mt-4">
-                  {swapNotice && (
-                    <div className="text-sm text-muted font-semibold" role="status">
-                      {swapNotice}
-                    </div>
-                  )}
-                  {scoreError && (
-                    <div className="text-sm text-ink font-semibold">
-                      {scoreError}
-                    </div>
-                  )}
-                  <div className="flex gap-3">
-                    <button
-                      onClick={handleSubmit}
-                      disabled={!hasInteracted || submitting || (guessTab === "type" && !parsePrice(typeInput))}
-                      className="btn btn-primary flex-1 justify-center"
-                    >
-                      <span>{submitting ? "Scoring…" : "Lock it in"}</span>
-                    </button>
-                    <button
-                      onClick={handleSkip}
-                      className="btn btn-secondary px-5"
-                    >
-                      Skip
-                    </button>
-                  </div>
-                </div>
               </motion.div>
-            ) : (
+            ) : !reveal ? null : (
               <motion.div
                 key="reveal"
                 initial={false}
@@ -578,6 +561,48 @@ export default function PlayClient({ initialListing }: Props) {
                   alreadySaved={isAlreadySaved}
                   visible={!!plan && t >= plan.nextIn}
                 />
+              </motion.div>
+            )}
+          </AnimatePresence>
+
+          {/* Action row. Below lg it is pinned to the bottom of the screen
+              (flat sky fill, safe-area padding, no blur) so LOCK IT IN is
+              always on screen; at lg it sits under the slider. */}
+          <AnimatePresence initial={false}>
+            {!reveal && pendingGuess == null && (
+              <motion.div
+                key="actions"
+                initial={{ opacity: 0, y: 8 }}
+                animate={{ opacity: 1, y: 0 }}
+                exit={{ opacity: 0, y: 24 }}
+                transition={{ duration: 0.16, ease: [0.2, 0, 0, 1] }}
+                className="action-dock sticky bottom-0 z-20 -mx-3 flex flex-col gap-3 bg-sky px-3 pt-3 md:-mx-8 md:px-8 lg:static lg:mx-0 lg:mt-1 lg:px-0 lg:pt-3"
+              >
+                {swapNotice && (
+                  <div className="text-sm text-muted font-semibold" role="status">
+                    {swapNotice}
+                  </div>
+                )}
+                {scoreError && (
+                  <div className="text-sm text-ink font-semibold">
+                    {scoreError}
+                  </div>
+                )}
+                <div className="flex gap-3">
+                  <button
+                    onClick={handleSubmit}
+                    disabled={!hasInteracted || submitting || (guessTab === "type" && !parsePrice(typeInput))}
+                    className="btn btn-primary flex-1 justify-center"
+                  >
+                    <span>{submitting ? "Scoring…" : "Lock it in"}</span>
+                  </button>
+                  <button
+                    onClick={handleSkip}
+                    className="btn btn-secondary px-5"
+                  >
+                    Skip
+                  </button>
+                </div>
               </motion.div>
             )}
           </AnimatePresence>
