@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { Ratelimit } from "@upstash/ratelimit";
 import { Redis } from "@upstash/redis/cloudflare";
+import { clientIpFromHeaders } from "@/lib/client-ip";
 
 const RL_ENABLED = !!(
   process.env.UPSTASH_REDIS_REST_URL &&
@@ -32,6 +33,13 @@ const RATE_LIMITS = {
   // handful of attempts covers typos + retries. Higher and it becomes a
   // waitlist-flooding vector.
   notify:   { count: 3,  window: "60 s" as const },
+  // Seven-house daily (daily-7 spec §6). A real player makes ~1 attempt
+  // call and 7 guesses per day; result/distribution are polled lightly.
+  dailyAttempt:      { count: 10, window: "60 s" as const },
+  dailyGuess:        { count: 30, window: "60 s" as const },
+  dailyResult:       { count: 30, window: "60 s" as const },
+  dailyDistribution: { count: 60, window: "60 s" as const },
+  dailyClaim:        { count: 5,  window: "60 s" as const },
 };
 
 function makeLimiter(name: keyof typeof RATE_LIMITS) {
@@ -51,6 +59,16 @@ const limiterLogin = makeLimiter("login");
 const limiterSignup = makeLimiter("signup");
 const limiterNotify = makeLimiter("notify");
 
+// Exact paths only: GET /api/daily (the cached single-house daily) is NOT
+// rate limited and must stay outside the matcher.
+const DAILY_LIMITERS: Record<string, Ratelimit | null> = {
+  "/api/daily/attempt": makeLimiter("dailyAttempt"),
+  "/api/daily/guess": makeLimiter("dailyGuess"),
+  "/api/daily/result": makeLimiter("dailyResult"),
+  "/api/daily/distribution": makeLimiter("dailyDistribution"),
+  "/api/daily/claim": makeLimiter("dailyClaim"),
+};
+
 export const config = {
   matcher: [
     "/api/score",
@@ -65,25 +83,20 @@ export const config = {
     "/api/auth/:path*",
     "/api/saved/:path*",
     "/api/notify/:path*",
+    "/api/daily/attempt",
+    "/api/daily/guess",
+    "/api/daily/result",
+    "/api/daily/distribution",
+    "/api/daily/claim",
   ],
 };
 
 /**
- * Extract the client IP for rate-limit bucketing.
- *
- * SECURITY NOTE: `x-forwarded-for` is set by upstream proxies. On Vercel the
- * edge layer overwrites this header with the verified client IP before the
- * function runs, so we can trust the first entry. On any other host (bare
- * metal, custom proxy, local dev), `x-forwarded-for` can be spoofed by the
- * client — set `RATE_LIMIT_TRUST_FORWARDED=0` to fall back to a single
- * "anonymous" bucket (which trades per-IP fidelity for safety).
+ * Extract the client IP for rate-limit bucketing. See `src/lib/client-ip.ts`
+ * for the x-forwarded-for trust rules (shared with the daily routes' ipHash).
  */
 function clientIp(req: NextRequest): string {
-  const trustForwarded = process.env.RATE_LIMIT_TRUST_FORWARDED !== "0";
-  if (!trustForwarded) return "anonymous";
-  const fwd = req.headers.get("x-forwarded-for");
-  if (fwd) return fwd.split(",")[0].trim();
-  return req.headers.get("x-real-ip") ?? "anonymous";
+  return clientIpFromHeaders(req.headers);
 }
 
 export async function middleware(req: NextRequest) {
@@ -101,6 +114,15 @@ export async function middleware(req: NextRequest) {
   if (path.startsWith("/api/auth/")) {
     if (!limiterLogin) return NextResponse.next();
     const { success } = await limiterLogin.limit(ip);
+    if (!success) return NextResponse.json({ error: "Too many requests" }, { status: 429 });
+    return NextResponse.next();
+  }
+
+  // Seven-house daily routes: one bucket per route.
+  if (Object.prototype.hasOwnProperty.call(DAILY_LIMITERS, path)) {
+    const limiter = DAILY_LIMITERS[path];
+    if (!limiter) return NextResponse.next();
+    const { success } = await limiter.limit(ip);
     if (!success) return NextResponse.json({ error: "Too many requests" }, { status: 429 });
     return NextResponse.next();
   }

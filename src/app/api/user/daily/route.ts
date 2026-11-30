@@ -3,6 +3,8 @@ import { z } from "zod";
 import { Prisma } from "@prisma/client";
 import { auth } from "@/lib/auth";
 import { prisma } from "@/lib/db";
+import { parseDaily7StartNumber } from "@/lib/flags";
+import { dateETForDailyNumber } from "@/lib/daily/service";
 
 const ProgressBody = z.object({
   lastPlayedDateET: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).nullable().optional(),
@@ -32,6 +34,15 @@ export async function POST(req: NextRequest) {
   if (!parsed.success) return NextResponse.json({ error: "Invalid data" }, { status: 400 });
 
   const body = parsed.data;
+
+  // From the seven-house cutover the server owns the streak (daily-7 spec
+  // §4.4): it is written only by /api/daily/guess. This route stays for the
+  // one-time localStorage import of pre-cutover progress. No-op while
+  // DAILY7_START_NUMBER is unset.
+  const start = parseDaily7StartNumber(process.env.DAILY7_START_NUMBER);
+  if (start !== null && body.lastPlayedDateET && body.lastPlayedDateET >= dateETForDailyNumber(start)) {
+    return NextResponse.json({ error: "server_owned" }, { status: 409 });
+  }
 
   // Anti-rollback: prevent clients from sending lower played/bestStreak than what's on record
   const existing = await prisma.userDailyProgress.findUnique({

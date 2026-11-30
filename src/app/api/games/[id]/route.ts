@@ -29,6 +29,11 @@ export async function PATCH(
   if (!game || game.userId !== session.user.id) {
     return NextResponse.json({ error: "Not found" }, { status: 404 });
   }
+  // Daily attempts are completed (and totalled) by the server in
+  // /api/daily/guess; a client-sent totalScore must never overwrite them.
+  if (game.gameType === "daily") {
+    return NextResponse.json({ error: "use_daily_guess" }, { status: 400 });
+  }
 
   // Denormalized aggregates: cheaper than re-joining Round + Listing on every
   // profile/leaderboard render. Computed once at completion using whatever

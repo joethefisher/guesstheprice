@@ -96,9 +96,17 @@ function rowToPublic(l: ListingRow): ListingPublic {
   };
 }
 
-/** Fetch a single random active+recent listing. Returns null on no-data / DB error. */
-export async function fetchOneListing(opts: { exclude?: string[] } = {}): Promise<ListingPublic | null> {
-  const excludeIds = (opts.exclude ?? []).slice(0, 50);
+/**
+ * Fetch a single random active+recent listing. Returns null on no-data / DB error.
+ *
+ * `exclude` is the client's list (capped at 50). `serverExclude` is added by
+ * the server (today's guarded daily set, spec §8) and is never capped. With
+ * no serverExclude the SQL is exactly the pre-D2 query.
+ */
+export async function fetchOneListing(
+  opts: { exclude?: string[]; serverExclude?: Iterable<string> } = {},
+): Promise<ListingPublic | null> {
+  const excludeIds = [...(opts.exclude ?? []).slice(0, 50), ...(opts.serverExclude ?? [])];
   const excludeClause = excludeIds.length
     ? Prisma.sql`AND id NOT IN (${Prisma.join(excludeIds)})`
     : Prisma.empty;
@@ -120,12 +128,23 @@ export async function fetchOneListing(opts: { exclude?: string[] } = {}): Promis
   return rows.length ? rowToPublic(rows[0]) : null;
 }
 
-/** Fetch N random active+recent listings (used by the landing prefetch warmer). */
-export async function fetchListingsBatch(count: number): Promise<ListingPublic[] | null> {
+/**
+ * Fetch N random active+recent listings (used by the landing prefetch warmer).
+ * `serverExclude` as in fetchOneListing; empty = the pre-D2 query.
+ */
+export async function fetchListingsBatch(
+  count: number,
+  opts: { serverExclude?: Iterable<string> } = {},
+): Promise<ListingPublic[] | null> {
   const n = Math.min(10, Math.max(1, count | 0));
+  const excludeIds = [...(opts.serverExclude ?? [])];
+  const excludeClause = excludeIds.length
+    ? Prisma.sql`AND id NOT IN (${Prisma.join(excludeIds)})`
+    : Prisma.empty;
   const picked = Prisma.sql`
     SELECT id FROM "Listing"
     WHERE ${PLAYABLE_SQL}
+    ${excludeClause}
     ORDER BY RANDOM()
     LIMIT ${n}
   `;
@@ -156,6 +175,20 @@ export async function fetchDailyListing(offset: number): Promise<ListingPublic |
     return null;
   }
   return rows.length ? rowToPublic(rows[0]) : null;
+}
+
+/**
+ * Hydrate listings by id, in the given order, WITHOUT the playability filter:
+ * a frozen daily set keeps playing even if a listing is deactivated mid-day
+ * (scoring uses the DailySet snapshot). Entries are null for ids that no
+ * longer exist. Throws on DB error.
+ */
+export async function fetchListingsByIds(ids: string[]): Promise<(ListingPublic | null)[]> {
+  if (ids.length === 0) return [];
+  const picked = Prisma.sql`SELECT id FROM "Listing" WHERE id IN (${Prisma.join(ids)})`;
+  const rows = await prisma.$queryRaw<ListingRow[]>(listingQuery(picked));
+  const byId = new Map(rows.map((r) => [r.id, rowToPublic(r)]));
+  return ids.map((id) => byId.get(id) ?? null);
 }
 
 /** Count of active + recent listings — needed for daily offset calculation. */

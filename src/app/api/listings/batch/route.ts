@@ -1,5 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { fetchListingsBatch } from "@/lib/listing-fetch";
+import { prisma } from "@/lib/db";
+import { guardedListingIds } from "@/lib/daily/guard";
 
 export const dynamic = "force-dynamic";
 
@@ -11,11 +13,21 @@ export const dynamic = "force-dynamic";
  * warm sessionStorage with a full game's worth of listings before the
  * user clicks Play.
  *
- * Does NOT include soldPrice or streetAddress.
+ * Does NOT include soldPrice or streetAddress. Never serves a house from a
+ * daily set that can still be played (daily-7 spec §7.6.5); nothing to
+ * exclude, and no extra query, while the daily flags are unset.
  */
 export async function GET(req: NextRequest) {
   const count = parseInt(req.nextUrl.searchParams.get("count") ?? "5", 10) || 5;
-  const listings = await fetchListingsBatch(count);
+  let daily: Set<string> | null = null;
+  try {
+    daily = await guardedListingIds(prisma);
+  } catch {
+    daily = null; // fail open: /api/score still refuses guarded houses
+  }
+  const listings = daily && daily.size > 0
+    ? await fetchListingsBatch(count, { serverExclude: daily })
+    : await fetchListingsBatch(count);
   if (listings === null) {
     return NextResponse.json({ error: "db error" }, { status: 500 });
   }
