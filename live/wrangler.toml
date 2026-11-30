@@ -5,14 +5,17 @@
 # integration test). workers_dev = false and no routes, so a deploy without --env has no public
 # URL. The dev token secret below is refused by any non-dev build (router.ts DEV_TOKEN_SECRET).
 #
-# [env.staging] = gtp-live-staging on workers.dev (gtp-live-staging.kai-lab.workers.dev),
-# Workers FREE plan: SQLite-backed Durable Objects only, alarms, hibernatable WebSockets.
+# [env.staging] = gtp-live-staging, Workers FREE plan: SQLite-backed Durable Objects only, alarms,
+# hibernatable WebSockets. NOT PUBLIC by default (workers_dev = false): this account's 100k Worker
+# requests/day are shared with voiceracer production, and a workers.dev URL can't have a WAF rule
+# in front, so anyone could spend them. scripts/staging-test.sh opens
+# gtp-live-staging.kai-lab.workers.dev for one integration run and always closes it (README "Exposure").
 # Deployed with `npx wrangler deploy --env staging`. Secrets (wrangler secret put --env staging):
 #   OPEN_HOUSE_TOKEN_SECRET     HS256 key for join tickets (P1's ticket route signs with it)
 #   OPEN_HOUSE_INTERNAL_SECRET  only once DEALER = "http" (P1)
 #
 # Production (live.guesstheprice.ai) is NOT configured here on purpose: it lands in P2's
-# follow-up behind Joe's DNS + flag gates (spec §12).
+# follow-up behind Joe's DNS + WAF + flag gates (spec §12, README "Exposure").
 name = "gtp-live-dev"
 main = "src/index.ts"
 compatibility_date = "2026-11-01"
@@ -27,12 +30,18 @@ PERSIST_RESULTS = "0"
 ACCEPT_NEW_GAMES = "1"
 # the fuse is wired in dev but never trips during tests
 FUSE_DAILY_BUDGET = "100000000"
+RL_REQ_PER_MIN = "2000"
 RL_JOIN_PER_MIN = "1000"
 RL_SOCKET_GLOBAL_PER_MIN = "5000"
 
 # Workers Rate Limiting bindings (developers.cloudflare.com/workers/runtime-apis/bindings/rate-limit):
 # approximate and per Cloudflare location, so they bound abuse per location; the strict daily
 # cap is the FUSE object. namespace_id is unique per account (voiceracer uses 16xx/26xx/36xx).
+[[ratelimits]]
+name = "RL_REQ_IP"
+namespace_id = "4703"
+simple = { limit = 2000, period = 60 }
+
 [[ratelimits]]
 name = "RL_JOIN_IP"
 namespace_id = "4701"
@@ -62,7 +71,8 @@ new_sqlite_classes = ["OpenHouseServer", "Fuse"]
 # each is declared again here.
 [env.staging]
 name = "gtp-live-staging"
-workers_dev = true
+# off by default; scripts/staging-test.sh turns it on for one run (a temporary config) and off again
+workers_dev = false
 preview_urls = false
 
 [env.staging.vars]
@@ -81,8 +91,17 @@ ACCEPT_NEW_GAMES = "1"
 # (4,000) refuses new open houses; 100 % refuses every new socket. Measured (README "Free plan"):
 # a 6-player 10-round game ≈ 140 units, so ≈ 28 such games a day before the soft trip.
 FUSE_DAILY_BUDGET = "5000"
+# one address may spend 20 % of it (1,000 units ≈ 400-500 socket opens) a day (fuse.ts)
+FUSE_IP_DAILY_SHARE = "0.2"
+# every request, health and 404s included, per IP a minute, checked before anything else
+RL_REQ_PER_MIN = "60"
 RL_JOIN_PER_MIN = "30"
 RL_SOCKET_GLOBAL_PER_MIN = "600"
+
+[[env.staging.ratelimits]]
+name = "RL_REQ_IP"
+namespace_id = "5703"
+simple = { limit = 60, period = 60 }
 
 [[env.staging.ratelimits]]
 name = "RL_JOIN_IP"

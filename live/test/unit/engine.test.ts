@@ -87,6 +87,32 @@ describe("create + join", () => {
     expect(sim.s.hostId).toBe(h);
   });
 
+  it("only the creator's FIRST arrival takes host: back after a lobby prune or a leave, they are a normal player (spec §4)", () => {
+    const sim = new Sim("K7Q4XM", "u:host");
+    const h = sim.connect("ch", "u:host", "Host", { creator: true })!;
+    const g = sim.connect("cg", "a:guest", "Guest")!;
+    expect(sim.s.hostId).toBe(h);
+    // the creator drops; after 15 s the guest hosts, after 60 s the creator is pruned from the lobby
+    sim.drop("ch");
+    sim.advance(HOST_OFFLINE_MS + 1);
+    expect(sim.s.hostId).toBe(g);
+    sim.advance(LOBBY_OFFLINE_MS);
+    expect(sim.s.players.map((p) => p.key)).toEqual(["a:guest"]);
+    // the creator's ticket (host: true) comes back: a fresh player record, but not the host
+    const back = sim.connect("ch2", "u:host", "Host", { creator: true })!;
+    expect(back).not.toBe(h);
+    expect(sim.s.hostId).toBe(g);
+    expect(sim.inbox("cg").some((m) => m.type === "host" && m.hostId === back)).toBe(false);
+    // same after an explicit leave in the lobby (which removes the record too)
+    sim.msg("ch2", { type: "leave" });
+    sim.connect("ch3", "u:host", "Host", { creator: true });
+    expect(sim.s.hostId).toBe(g);
+    // the current host can still hand it back
+    const again = sim.s.players.find((p) => p.key === "u:host")!.id;
+    sim.msg("cg", { type: "make_host", playerId: again });
+    expect(sim.s.hostId).toBe(again);
+  });
+
   it("caps at 12 players: the 13th is refused with 4003", () => {
     const sim = new Sim();
     for (let i = 0; i < 12; i++) sim.connect(`c${i}`, `a:p${i}`, `Player ${i}`);

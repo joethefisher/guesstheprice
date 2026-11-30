@@ -4,16 +4,20 @@
  * frames, feeds the pure engine (engine.ts) and performs the effects.
  *
  *  - Hibernation API: sockets are accepted with ctx.acceptWebSocket(ws, [conn]); the attachment
- *    carries { conn, strikes, rate bucket }, so a hibernation wake keeps every socket's identity.
- *    The engine maps conn → playerId. No setTimeout is left pending (only around a dealer call),
- *    so an idle lobby hibernates and costs no duration.
+ *    carries { conn, playerId, IP bucket, strikes, rate buckets }, so a hibernation wake keeps
+ *    every socket's identity (load() hands the live sockets to the engine as a `resume` event).
+ *    No setTimeout is left pending (only around a dealer call), so an idle lobby hibernates and
+ *    costs no duration.
  *  - Storage: the whole engine state under one key ("state"), written after every event that
- *    changed it (every transition and every guess). SQLite-backed (free plan).
- *  - Alarm: always nextAlarm(state), the earliest named timer.
+ *    changed its durable part (engine.durableView: every transition, every guess, a roster
+ *    change), or that moved the alarm earlier. A pure reconnect or drop writes NOTHING: socket
+ *    churn costs only its two requests (README "Free plan").
+ *  - Alarm: only ever moved EARLIER, to nextAlarm(state). One that fires early finds nothing due
+ *    and is set again, so churn moves it at most once per timer window, not twice per reconnect.
  *  - Dealer: deal / results / status calls run in the background and feed their outcome back as
  *    events (dealt, deal_failed, results_ok, results_failed).
  */
-import { createState, nextAlarm, persistable, reduce, restore, type Effect, type EngineEvent, type EngineState } from "./engine";
+import { createState, durableView, nextAlarm, persistable, reduce, restore, type Effect, type EngineEvent, type EngineState } from "./engine";
 import { CLOSE, HEARTBEAT, MSG_BURST, MSG_PER_S, STALE_MS, STRIKES_MAX, WRITE_BURST, WRITE_PER_S, WRITE_TYPES, parseClientFrame, type ServerMsg } from "./protocol";
 import type { Dealer } from "./dealer";
 import type { Player } from "./ticket";
@@ -52,16 +56,25 @@ export interface ShellDeps {
   /** "dev" | "staging" | "production": stamped on results (staging rows are swept). */
   env: string;
   dealTimeoutMs?: number;
-  /** Billable units for the daily fuse (fuse.ts); fractional (1/20 per incoming message). */
-  count?(units: number): void;
+  /**
+   * Billable units for the daily fuse (fuse.ts); fractional (1/20 per incoming message).
+   * `ipBucket` = the address whose socket caused them (its messages, the rows its events write).
+   */
+  count?(units: number, ipBucket?: string): void;
   /** The daily fuse's HARD level is reached: live sockets are closed too (4503). */
   hardTripped?(): Promise<boolean>;
+  /** This address has spent its daily share (fuse.ts IP_DAILY_SHARE): its sockets are closed (4029). */
+  ipOver?(ipBucket: string): boolean;
   log?(event: string, data?: Record<string, unknown>): void;
 }
 
 interface Attachment {
   av: 1;
   conn: string;
+  /** the engine's player on this socket (set once the connect is accepted) */
+  pid?: string;
+  /** the router's IP bucket for this socket's address (router.ipBucket) */
+  ipb?: string;
   strikes: number;
   /** message bucket (MSG_PER_S) */
   tokens: number;
@@ -70,6 +83,8 @@ interface Attachment {
   /** state-changing message bucket (WRITE_PER_S) */
   wtokens: number;
   wat: number;
+  /** when this socket connected */
+  at0?: number;
 }
 
 export const DEAL_TIMEOUT_MS = 15_000;
@@ -80,6 +95,7 @@ export class OpenHouseShell {
   /** Storage holds a state this build can't read (after a rollback): refuse, never overwrite. */
   unreadable = false;
   private persistedJson = "";
+  private persistedDurable = "";
   private alarmAt: number | null = null;
   /** Background dealer calls (tests await them via settled()). */
   private pending = new Set<Promise<void>>();
@@ -88,8 +104,8 @@ export class OpenHouseShell {
 
   constructor(readonly ctx: CtxLike, readonly deps: ShellDeps) {}
 
-  private count(n: number): void {
-    this.deps.count?.(n);
+  private count(n: number, ipb?: string): void {
+    this.deps.count?.(n, ipb);
   }
 
   async load(): Promise<void> {
@@ -97,25 +113,29 @@ export class OpenHouseShell {
     this.state = restore(raw);
     this.unreadable = raw !== undefined && this.state === null;
     this.persistedJson = this.state ? JSON.stringify(persistable(this.state)) : "";
+    this.persistedDurable = this.state ? JSON.stringify(durableView(this.state)) : "";
     this.alarmAt = await this.ctx.storage.getAlarm();
     if (!this.state) return;
-    // players whose socket died with a restart (not a hibernation wake, which keeps sockets)
-    const live = new Set<string>();
+    // connections from the sockets still open (a hibernation wake keeps them; a restart doesn't).
+    // A player may briefly hold two (the replaced one is closing): the newest wins.
+    const live = new Map<string, { conn: string; at0: number }>();
     for (const ws of this.ctx.getWebSockets()) {
       const a = readAtt(ws);
-      if (a) live.add(a.conn);
+      if (!a?.pid) continue;
+      const at0 = a.at0 ?? 0;
+      const cur = live.get(a.pid);
+      if (!cur || at0 >= cur.at0) live.set(a.pid, { conn: a.conn, at0 });
     }
-    for (const p of this.state.players) {
-      if (p.conn && !live.has(p.conn)) await this.dispatch({ type: "disconnect", conn: p.conn });
-    }
+    await this.dispatch({ type: "resume", live: [...live].map(([playerId, l]) => ({ playerId, conn: l.conn })) });
   }
 
   /** A socket the worker already authenticated (ticket checked, code matched). */
-  async connect(ws: WsLike, player: Player, acceptNew: boolean): Promise<void> {
+  async connect(ws: WsLike, player: Player, acceptNew: boolean, ipb?: string): Promise<void> {
     const conn = this.deps.id();
     this.ctx.acceptWebSocket(ws, [conn]);
     const t = this.deps.now();
-    ws.serializeAttachment({ av: 1, conn, strikes: 0, tokens: MSG_BURST, at: t, wtokens: WRITE_BURST, wat: t } satisfies Attachment);
+    const att: Attachment = { av: 1, conn, ipb, at0: t, strikes: 0, tokens: MSG_BURST, at: t, wtokens: WRITE_BURST, wat: t };
+    ws.serializeAttachment(att);
     const brk = () => {
       send(ws, { type: "error", code: "break", message: "Open House is taking a break. Try again later." });
       ws.close(CLOSE.break, "taking a break");
@@ -127,16 +147,24 @@ export class OpenHouseShell {
       this.state = createState(player.code, this.deps.now(), player.host ? player.pk : null);
       this.deps.log?.("open_house_created", { code: player.code });
     }
-    await this.dispatch({ type: "connect", conn, key: player.pk, name: player.name, signedIn: player.si, creator: player.host, newId: this.deps.id() });
+    await this.dispatch({ type: "connect", conn, key: player.pk, name: player.name, signedIn: player.si, creator: player.host, newId: this.deps.id() }, ipb);
+    // remember who this socket is, so a hibernation wake can rebuild the connection unwritten
+    const pid = this.state?.players.find((p) => p.conn === conn)?.id;
+    if (pid) ws.serializeAttachment({ ...att, pid } satisfies Attachment);
   }
 
   async message(ws: WsLike, data: string | ArrayBuffer): Promise<void> {
     // incoming WebSocket messages are billed 20:1 as Durable Object requests (fractional, so a
     // hibernation wake loses nothing)
-    this.count(1 / BILLED_MSGS_PER_REQUEST);
     const a = readAtt(ws);
+    this.count(1 / BILLED_MSGS_PER_REQUEST, a?.ipb);
     if (!a) {
       ws.close(CLOSE.bad, "bad socket");
+      return;
+    }
+    // this address has spent its daily share: its sockets stop too, not only its new ones
+    if (a.ipb && this.deps.ipOver?.(a.ipb)) {
+      ws.close(CLOSE.rateLimited, "daily limit");
       return;
     }
     // the daily budget is spent: stop live games too, not only new sockets
@@ -189,7 +217,7 @@ export class OpenHouseShell {
       a.wtokens -= 1;
     }
     ws.serializeAttachment(a);
-    await this.dispatch({ type: "msg", conn: a.conn, msg: parsed.msg });
+    await this.dispatch({ type: "msg", conn: a.conn, msg: parsed.msg }, a.ipb);
   }
 
   /**
@@ -215,12 +243,12 @@ export class OpenHouseShell {
 
   async close(ws: WsLike): Promise<void> {
     const a = readAtt(ws);
-    if (a) await this.dispatch({ type: "disconnect", conn: a.conn });
+    if (a) await this.dispatch({ type: "disconnect", conn: a.conn }, a.ipb);
   }
 
   async alarm(): Promise<void> {
     this.count(1); // an alarm invocation is a Durable Object request
-    this.alarmAt = null; // fired: reschedule() must set it again if a timer is still ahead
+    this.alarmAt = null; // fired: step() sets it again if a timer is still ahead
     await this.sweep(this.deps.now());
     await this.dispatch({ type: "alarm" });
   }
@@ -231,13 +259,14 @@ export class OpenHouseShell {
     await this.queue;
   }
 
-  dispatch(ev: EngineEvent): Promise<void> {
-    const run = this.queue.then(() => this.step(ev));
+  /** `ipb` = the IP bucket of the socket that caused this event (its writes are charged to it). */
+  dispatch(ev: EngineEvent, ipb?: string): Promise<void> {
+    const run = this.queue.then(() => this.step(ev, ipb));
     this.queue = run.catch(() => {});
     return run;
   }
 
-  private async step(ev: EngineEvent): Promise<void> {
+  private async step(ev: EngineEvent, ipb?: string): Promise<void> {
     if (!this.state) return;
     const { state, effects } = reduce(this.state, ev, this.deps.now());
     this.state = state;
@@ -247,30 +276,40 @@ export class OpenHouseShell {
       await this.ctx.storage.deleteAlarm();
       this.alarmAt = null;
       this.persistedJson = "";
-      this.count(2);
+      this.persistedDurable = "";
+      this.count(2, ipb);
     }
-    await this.persist();
-    await this.reschedule();
+    // the alarm only moves EARLIER (see the header). When it moves ahead of a pending one (a drop
+    // created the earliest deadline), the state is written with it, so the stored offline time is
+    // the real one; re-arming after the alarm fired writes the alarm only.
+    const next = nextAlarm(this.state);
+    const moveAlarm = next !== null && (this.alarmAt === null || next < this.alarmAt);
+    await this.persist(moveAlarm && this.alarmAt !== null, ipb);
+    if (moveAlarm) {
+      await this.ctx.storage.setAlarm(next);
+      this.alarmAt = next;
+      this.count(1, ipb);
+    }
     for (const e of effects) this.perform(e);
   }
 
-  private async persist(): Promise<void> {
+  /**
+   * Write the state when its durable part changed (engine.durableView), or when `withAlarm`. A
+   * change to connection fields only (a drop, a reconnect) is left unwritten: after a hibernation
+   * wake the sockets' attachments restore who is connected (`resume`), and an unwritten drop keeps
+   * the earlier stored offline time, or becomes "offline since the wake" (never lost: a dropped
+   * player with a timer pending always moved the alarm, which writes).
+   */
+  private async persist(withAlarm: boolean, ipb?: string): Promise<void> {
     if (!this.state) return;
     const json = JSON.stringify(persistable(this.state));
     if (json === this.persistedJson) return;
+    const durable = JSON.stringify(durableView(this.state));
+    if (!withAlarm && durable === this.persistedDurable) return;
     await this.ctx.storage.put("state", JSON.parse(json));
     this.persistedJson = json;
-    this.count(1);
-  }
-
-  private async reschedule(): Promise<void> {
-    if (!this.state) return;
-    const next = nextAlarm(this.state);
-    if (next === this.alarmAt) return;
-    if (next === null) await this.ctx.storage.deleteAlarm();
-    else await this.ctx.storage.setAlarm(next);
-    this.alarmAt = next;
-    this.count(1);
+    this.persistedDurable = durable;
+    this.count(1, ipb);
   }
 
   private socketsFor(conn: string): WsLike[] {

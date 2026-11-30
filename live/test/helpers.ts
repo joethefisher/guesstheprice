@@ -24,6 +24,8 @@ export interface Frame {
   msg: ServerMsg;
   /** Listing ids the engine had already revealed before the step that emitted this frame. */
   released: ReadonlySet<string>;
+  /** The engine step (one reduce call) that emitted it. */
+  step: number;
 }
 
 /**
@@ -52,19 +54,27 @@ export class Sim {
 
   /** Every listing id the engine has revealed so far (across rematches). */
   revealed = new Set<string>();
+  /** listing id → the engine step that revealed it */
+  revealStep = new Map<string, number>();
+  steps = 0;
 
   dispatch(ev: EngineEvent): Effect[] {
     const released: ReadonlySet<string> = new Set(this.revealed);
+    const step = ++this.steps;
     const { state, effects } = reduce(this.s, ev, this.now);
     this.s = state;
-    for (const r of this.s.game?.rounds ?? []) if (r.revealedAt !== null) this.revealed.add(r.listing.id);
+    for (const r of this.s.game?.rounds ?? []) {
+      if (r.revealedAt === null || this.revealed.has(r.listing.id)) continue;
+      this.revealed.add(r.listing.id);
+      this.revealStep.set(r.listing.id, step);
+    }
     const attached = new Set(this.s.players.map((p) => p.conn).filter(Boolean) as string[]);
     const followUps: EngineEvent[] = [];
     for (const e of effects) {
       if (e.kind === "send") {
-        if (!this.closed.has(e.conn)) this.frames.push({ at: this.now, conn: e.conn, msg: e.msg, released });
+        if (!this.closed.has(e.conn)) this.frames.push({ at: this.now, conn: e.conn, msg: e.msg, released, step });
       } else if (e.kind === "broadcast") {
-        for (const c of attached) if (c !== e.except && !this.closed.has(c)) this.frames.push({ at: this.now, conn: c, msg: e.msg, released });
+        for (const c of attached) if (c !== e.except && !this.closed.has(c)) this.frames.push({ at: this.now, conn: c, msg: e.msg, released, step });
       } else if (e.kind === "close") {
         if (!this.closed.has(e.conn)) {
           this.closed.set(e.conn, { code: e.code, reason: e.reason });

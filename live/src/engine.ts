@@ -109,6 +109,11 @@ export interface EngineState {
   phase: Phase;
   settings: Settings;
   creatorKey: string | null;
+  /**
+   * The creator has been in this open house once. Their FIRST arrival takes host from a guest who
+   * got there first; a later return (after a lobby prune or a leave) is a normal player (spec §4).
+   */
+  creatorArrived: boolean;
   hostId: string | null;
   players: PlayerRec[];
   /** Kicked playerKeys, banned for the life of this open house. */
@@ -129,6 +134,12 @@ export interface EngineState {
 export type EngineEvent =
   | { type: "connect"; conn: string; key: string; name: string; signedIn: boolean; creator: boolean; newId: string }
   | { type: "disconnect"; conn: string }
+  /**
+   * The shell (re)loaded the state from storage: `live` = the sockets still open (from their
+   * attachments; empty after a real restart). Connection fields are rebuilt from it, because a
+   * reconnect is not always written to storage (see `durableView`).
+   */
+  | { type: "resume"; live: { conn: string; playerId: string }[] }
   | { type: "msg"; conn: string; msg: ClientMsg }
   | { type: "alarm" }
   | { type: "dealt"; seq: number; deal: Deal; tokens: string[] }
@@ -160,6 +171,7 @@ export function createState(code: string, now: number, creatorKey: string | null
     phase: "lobby",
     settings: { ...settings },
     creatorKey,
+    creatorArrived: false,
     hostId: null,
     players: [],
     banned: [],
@@ -175,9 +187,28 @@ export function createState(code: string, now: number, creatorKey: string | null
   };
 }
 
-/** The state as stored: without the volatile emote buckets. */
+/**
+ * The state as stored: without the volatile emote buckets, and without connection ids (a socket
+ * id means nothing after a restart; after a hibernation wake `resume` rebuilds them from the
+ * sockets' attachments).
+ */
 export function persistable(s: EngineState): EngineState {
-  return { ...s, emotes: {} };
+  return { ...s, emotes: {}, players: s.players.map((p) => ({ ...p, conn: null })) };
+}
+
+/** Timers derived only from who is connected (settle() recomputes them after every event). */
+const CONNECTION_TIMERS: readonly TimerName[] = ["hostCheck", "lobbyPrune", "idleExpire"];
+
+/**
+ * The part of the state a pure reconnect or drop does not change: `persistable` minus the
+ * connection fields (offlineSince, emptySince) and the timers derived from them. The shell writes
+ * storage when this changes, or when the alarm has to move earlier; a socket that drops and
+ * reconnects, over and over, changes neither, so it writes nothing (shell.ts persist()).
+ */
+export function durableView(s: EngineState): unknown {
+  const timers = { ...s.timers };
+  for (const t of CONNECTION_TIMERS) delete timers[t];
+  return { ...s, emotes: {}, emptySince: null, timers, players: s.players.map((p) => ({ ...p, conn: null, offlineSince: null })) };
 }
 
 /** A stored value back into a state, or null when it is not one this build can read. */
@@ -185,7 +216,9 @@ export function restore(raw: unknown): EngineState | null {
   if (!raw || typeof raw !== "object") return null;
   const s = raw as EngineState;
   if (s.v !== STATE_V || typeof s.code !== "string" || !Array.isArray(s.players)) return null;
-  return { ...s, emotes: {} };
+  // creatorArrived: states stored before the field existed. A creator who is in the roster has arrived.
+  const creatorArrived = s.creatorArrived ?? s.players.some((p) => p.key === s.creatorKey);
+  return { ...s, creatorArrived, emotes: {}, players: s.players.map((p) => ({ ...p, conn: null })) };
 }
 
 /** The earliest named deadline: the one alarm the DO should hold. */
@@ -369,6 +402,9 @@ export function reduce(prev: EngineState, ev: EngineEvent, now: number): Step {
       break;
     case "disconnect":
       onDisconnect(c, ev.conn);
+      break;
+    case "resume":
+      onResume(c, ev.live);
       break;
     case "msg":
       onMsg(c, ev.conn, ev.msg);
@@ -575,12 +611,15 @@ function onConnect(c: Ctx, ev: Extract<EngineEvent, { type: "connect" }>): void 
   }
   // the creator's ticket (host: true) may arrive after a guest created the object
   if (ev.creator && s.creatorKey === null) s.creatorKey = ev.key;
+  const creatorFirstArrival = ev.creator && s.creatorKey === ev.key && !s.creatorArrived;
+  if (ev.creator && s.creatorKey === ev.key) s.creatorArrived = true;
   let hostChanged = false;
   if (!s.hostId || !byId(s, s.hostId) || byId(s, s.hostId)!.left) {
     s.hostId = p.id;
     hostChanged = true;
-  } else if (fresh && ev.creator && s.creatorKey === ev.key && s.phase === "lobby" && s.hostId !== p.id) {
-    // the creator arriving after a guest: the open house is theirs
+  } else if (fresh && creatorFirstArrival && s.phase === "lobby" && s.hostId !== p.id) {
+    // the creator's FIRST arrival after a guest: the open house is theirs. A creator coming back
+    // after a prune or a leave is a normal player (spec §4: the host can hand it back).
     s.hostId = p.id;
     hostChanged = true;
   }
@@ -603,6 +642,36 @@ function onDisconnect(c: Ctx, conn: string): void {
   maybeEarlyReveal(c);
 }
 
+/**
+ * After a load: players with an open socket are connected on it; everyone else is offline. A
+ * player whose offline time was stored keeps it (it is the earlier, conservative one); a player
+ * stored as online but without a socket now went offline at the latest now.
+ */
+function onResume(c: Ctx, live: { conn: string; playerId: string }[]): void {
+  const s = c.s;
+  const sockets = new Map(live.map((l) => [l.playerId, l.conn]));
+  // peers already saw every connect and drop as it happened; they only need a new `players`
+  // frame if someone they last saw online has no socket any more (not on a plain wake)
+  let vanished = false;
+  for (const p of s.players) {
+    const conn = p.left ? undefined : sockets.get(p.id);
+    if (conn) {
+      p.conn = conn;
+      p.offlineSince = null;
+    } else {
+      p.conn = null;
+      if (p.offlineSince === null && !p.left) {
+        p.offlineSince = c.now;
+        vanished = true;
+      }
+    }
+  }
+  if (vanished && live.length) broadcastPlayers(c);
+  maybeEarlyReveal(c);
+}
+
+// TODO(review finding 7, deferred; README "Known gaps"): `left` records are never dropped, so the
+// players frame grows with every join + leave during a game. Drop scoreless ones at final/rematch.
 function removeOrLeave(c: Ctx, p: PlayerRec): void {
   const s = c.s;
   if (s.phase === "lobby") s.players = s.players.filter((x) => x.id !== p.id);

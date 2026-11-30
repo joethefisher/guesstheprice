@@ -4,6 +4,16 @@
  * switch and the daily fuse. Node-testable: workerd-only pieces (WebSocketPair, the DO stub)
  * come in through `RouteDeps`.
  *
+ * Order (cheapest refusal first, nothing shared spent on an unauthenticated request):
+ *   1. per-IP requests a minute, on EVERY request (health, 404s, upgrades) before any other work
+ *   2. path, method, Origin, upgrade, config, code format
+ *   3. per-IP socket opens a minute
+ *   4. the join ticket (HMAC, no I/O)
+ *   5. the daily fuse (hard level), then the per-IP daily share (fuse.ts IP_DAILY_SHARE)
+ *   6. the global socket-open limiter: only valid tickets reach it, so bad tickets can't use it up
+ * Every request still bills one Worker request (shared account allowance) however early it is
+ * refused; only a WAF rule in front of a custom domain stops that (README "Exposure").
+ *
  *   GET /health                                  { ok, v, build, accepting }
  *   GET /parties/open-house/{CODE}?token=JWT      WebSocket upgrade → OpenHouseServer(CODE)
  *
@@ -16,7 +26,7 @@
 import { PROTOCOL_V, CLOSE } from "./protocol";
 import { normalizeCode } from "./codes";
 import { verifyTicket, type Player } from "./ticket";
-import { FUSE_DEFAULT, FuseClient, NEW_GAME_SHARE, type FuseStubNs } from "./fuse";
+import { FUSE_DEFAULT, FuseClient, IP_DAILY_SHARE, NEW_GAME_SHARE, utcDay, type FuseStubNs } from "./fuse";
 import { KillSwitch, type FlagsKv } from "./killswitch";
 
 export interface RateLimitLike {
@@ -40,6 +50,11 @@ export interface RouterEnv {
   OPEN_HOUSE_TOKEN_SECRET?: string;
   ACCEPT_NEW_GAMES?: string;
   FUSE_DAILY_BUDGET?: string;
+  /** Share of the daily budget one IP bucket may spend (default IP_DAILY_SHARE). */
+  FUSE_IP_DAILY_SHARE?: string;
+  /** Requests of any kind per IP a minute, checked first (per Cloudflare location). */
+  RL_REQ_IP?: RateLimitLike;
+  RL_REQ_PER_MIN?: string;
   /** Socket opens per IP a minute (per Cloudflare location; approximate by design). */
   RL_JOIN_IP?: RateLimitLike;
   /** Socket opens, all IPs together, a minute (per location). */
@@ -60,6 +75,7 @@ export interface RouteDeps {
 /** The local-dev token secret (wrangler.toml top level). A deployed build refuses to run with it. */
 export const DEV_TOKEN_SECRET = "dev-only-gtp-live-local-secret-not-for-deploy";
 
+export const RL_REQ_DEFAULT = 60;
 export const RL_JOIN_DEFAULT = 30;
 export const RL_SOCKET_GLOBAL_DEFAULT = 600;
 const PARTY_PATH = /^\/parties\/open-house\/([^/]+)\/?$/;
@@ -129,6 +145,23 @@ export function originAllowed(origin: string | null, list: string | undefined): 
     });
 }
 
+const ipKeys = new Map<string, Promise<CryptoKey>>();
+/**
+ * The address's daily bucket for the per-IP share: 20 bits (5 hex) of HMAC-SHA256(secret, day|ip).
+ * Keyed and truncated so the stored value is not an IP: each bucket covers ~4,000 IPv4 addresses
+ * (spec §9.7). Rotates every UTC day.
+ */
+export async function ipBucket(secret: string, day: string, ip: string): Promise<string> {
+  let key = ipKeys.get(secret);
+  if (!key) {
+    if (ipKeys.size > 4) ipKeys.clear();
+    key = crypto.subtle.importKey("raw", new TextEncoder().encode(`ip-bucket:${secret}`), { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
+    ipKeys.set(secret, key);
+  }
+  const mac = new Uint8Array(await crypto.subtle.sign("HMAC", await key, new TextEncoder().encode(`${day}|${ip}`)));
+  return Array.from(mac.slice(0, 3), (b) => b.toString(16).padStart(2, "0")).join("").slice(0, 5);
+}
+
 function json(o: unknown, status: number, extra: Record<string, string> = {}): Response {
   return new Response(JSON.stringify(o), { status, headers: { "content-type": "application/json", "cache-control": "no-store", ...extra } });
 }
@@ -138,38 +171,22 @@ function limitOf(v: string | undefined, d: number): number {
   return Number.isFinite(n) && n > 0 ? n : d;
 }
 
+/** Units one IP bucket may spend a day: a share of the budget (fuse.ts). */
+export function ipDailyCap(env: Pick<RouterEnv, "FUSE_DAILY_BUDGET" | "FUSE_IP_DAILY_SHARE">): number {
+  const share = limitOf(env.FUSE_IP_DAILY_SHARE, IP_DAILY_SHARE);
+  return Math.max(1, Math.floor(limitOf(env.FUSE_DAILY_BUDGET, FUSE_DEFAULT) * Math.min(1, share)));
+}
+
 export async function route(req: Request, env: RouterEnv, deps: RouteDeps): Promise<Response> {
   const url = new URL(req.url);
   const now = (deps.now ?? Date.now)();
   const fuse = deps.fuse ?? fuseClient;
   const kill = deps.kill ?? killSwitch;
   const budget = limitOf(env.FUSE_DAILY_BUDGET, FUSE_DEFAULT);
+  const ipCap = ipDailyCap(env);
   const secret = env.OPEN_HOUSE_TOKEN_SECRET;
-  // fail closed: a deployed build with no secret, or with the dev one, serves nothing
-  const misconfigured = !secret || (env.BUILD !== "dev" && secret === DEV_TOKEN_SECRET);
-
-  if (url.pathname === "/health" && req.method === "GET") {
-    const accepting = !misconfigured && (await kill.accepting(env.LIVE_FLAGS, env.ACCEPT_NEW_GAMES, now)) && !(await fuse.tripped(env.FUSE, budget, now, NEW_GAME_SHARE));
-    const origin = req.headers.get("origin");
-    const cors: Record<string, string> = originAllowed(origin, env.ALLOWED_ORIGINS) ? { "access-control-allow-origin": origin!, vary: "Origin" } : {};
-    return json({ ok: !misconfigured, v: PROTOCOL_V, build: env.BUILD ?? "dev", accepting }, misconfigured ? 503 : 200, cors);
-  }
-
   const m = url.pathname.match(PARTY_PATH);
-  if (!m) return json({ error: "not_found" }, 404);
-  if (req.method !== "GET") return json({ error: "method" }, 405);
-  if (!originAllowed(req.headers.get("origin"), env.ALLOWED_ORIGINS)) return json({ error: "origin" }, 403);
-  if (req.headers.get("upgrade")?.toLowerCase() !== "websocket") return json({ error: "upgrade_required" }, 426);
-  if (misconfigured) return deps.refuseWs(CLOSE.break, "taking a break");
-
-  let raw: string;
-  try {
-    raw = decodeURIComponent(m[1]);
-  } catch {
-    return deps.refuseWs(CLOSE.gone, "not found");
-  }
-  const code = normalizeCode(raw);
-  if (!code) return deps.refuseWs(CLOSE.gone, "not found");
+  const isUpgrade = req.headers.get("upgrade")?.toLowerCase() === "websocket";
 
   // rate limits (Workers Rate Limiting bindings; in-isolate fallback when one is missing)
   const ip = ipKey(req.headers.get("cf-connecting-ip"));
@@ -183,25 +200,63 @@ export async function route(req: Request, env: RouterEnv, deps: RouteDeps): Prom
     }
     return (deps.limiter ?? limiter).take(`${name}:${key}`, n, now);
   };
-  if (
-    !(await allow("join", env.RL_JOIN_IP, ip, limitOf(env.RL_JOIN_PER_MIN, RL_JOIN_DEFAULT))) ||
-    !(await allow("ws-all", env.RL_SOCKET_GLOBAL, "all", limitOf(env.RL_SOCKET_GLOBAL_PER_MIN, RL_SOCKET_GLOBAL_DEFAULT)))
-  ) {
-    return deps.refuseWs(CLOSE.rateLimited, "rate limited");
+
+  // 1. every request, authenticated or not, before any other work (no fuse, KV or DO touched)
+  if (!(await allow("req", env.RL_REQ_IP, ip, limitOf(env.RL_REQ_PER_MIN, RL_REQ_DEFAULT)))) {
+    if (m && isUpgrade) return deps.refuseWs(CLOSE.rateLimited, "rate limited");
+    return json({ error: "rate_limited" }, 429, { "retry-after": "60" });
   }
 
+  // fail closed: a deployed build with no secret, or with the dev one, serves nothing
+  const misconfigured = !secret || (env.BUILD !== "dev" && secret === DEV_TOKEN_SECRET);
+
+  if (url.pathname === "/health" && req.method === "GET") {
+    const accepting = !misconfigured && (await kill.accepting(env.LIVE_FLAGS, env.ACCEPT_NEW_GAMES, now)) && !(await fuse.tripped(env.FUSE, budget, now, NEW_GAME_SHARE, ipCap));
+    const origin = req.headers.get("origin");
+    const cors: Record<string, string> = originAllowed(origin, env.ALLOWED_ORIGINS) ? { "access-control-allow-origin": origin!, vary: "Origin" } : {};
+    return json({ ok: !misconfigured, v: PROTOCOL_V, build: env.BUILD ?? "dev", accepting }, misconfigured ? 503 : 200, cors);
+  }
+
+  // 2.
+  if (!m) return json({ error: "not_found" }, 404);
+  if (req.method !== "GET") return json({ error: "method" }, 405);
+  if (!originAllowed(req.headers.get("origin"), env.ALLOWED_ORIGINS)) return json({ error: "origin" }, 403);
+  if (!isUpgrade) return json({ error: "upgrade_required" }, 426);
+  if (misconfigured) return deps.refuseWs(CLOSE.break, "taking a break");
+
+  let raw: string;
+  try {
+    raw = decodeURIComponent(m[1]);
+  } catch {
+    return deps.refuseWs(CLOSE.gone, "not found");
+  }
+  const code = normalizeCode(raw);
+  if (!code) return deps.refuseWs(CLOSE.gone, "not found");
+
+  // 3.
+  if (!(await allow("join", env.RL_JOIN_IP, ip, limitOf(env.RL_JOIN_PER_MIN, RL_JOIN_DEFAULT)))) return deps.refuseWs(CLOSE.rateLimited, "rate limited");
+
+  // 4. the ticket BEFORE anything shared: a bad ticket must not spend the global limiter
   const t = await verifyTicket(url.searchParams.get("token"), secret!, code, now);
   if (!t.ok) return deps.refuseWs(CLOSE.token, `ticket ${t.reason}`);
 
-  // daily fuse: HARD = refuse every new socket; SOFT (or kill switch) = no new open houses
-  if (await fuse.tripped(env.FUSE, budget, now, 1)) return deps.refuseWs(CLOSE.break, "taking a break");
-  const acceptNew = (await kill.accepting(env.LIVE_FLAGS, env.ACCEPT_NEW_GAMES, now)) && !(await fuse.tripped(env.FUSE, budget, now, NEW_GAME_SHARE));
-  // this request + the Durable Object request it makes
-  fuse.count(2);
+  // 5. daily fuse: HARD = refuse every new socket; SOFT (or kill switch) = no new open houses.
+  //    Then this address's daily share: one client can't spend the day for everyone.
+  if (await fuse.tripped(env.FUSE, budget, now, 1, ipCap)) return deps.refuseWs(CLOSE.break, "taking a break");
+  const ipb = await ipBucket(secret!, utcDay(now), ip);
+  if (fuse.ipOver(ipb, ipCap, now)) return deps.refuseWs(CLOSE.rateLimited, "daily limit");
+
+  // 6.
+  if (!(await allow("ws-all", env.RL_SOCKET_GLOBAL, "all", limitOf(env.RL_SOCKET_GLOBAL_PER_MIN, RL_SOCKET_GLOBAL_DEFAULT)))) return deps.refuseWs(CLOSE.rateLimited, "rate limited");
+
+  const acceptNew = (await kill.accepting(env.LIVE_FLAGS, env.ACCEPT_NEW_GAMES, now)) && !(await fuse.tripped(env.FUSE, budget, now, NEW_GAME_SHARE, ipCap));
+  // this request + the Durable Object request it makes, charged to this address too
+  fuse.count(2, ipb);
 
   const stub = env.OPEN_HOUSE.get(env.OPEN_HOUSE.idFromName(code));
   const headers = new Headers(req.headers);
   headers.set("x-oh-player", JSON.stringify(t.player satisfies Player));
   headers.set("x-oh-accept-new", acceptNew ? "1" : "0");
+  headers.set("x-oh-ipb", ipb);
   return stub.fetch(new Request("https://open-house/ws", { method: "GET", headers }));
 }

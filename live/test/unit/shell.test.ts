@@ -136,6 +136,96 @@ describe("shell: storage, alarm, dealer", () => {
     expect(w.snapshot.round!.lockedIds).toEqual([w.you]);
   });
 
+  it("socket churn writes nothing: a reconnect or a drop of a known player costs no row; the alarm moves at most once per window", async () => {
+    const r = rig();
+    const a = await r.join("u:host", "Avery", true);
+    let b = await r.join("a:b", "Blake");
+    const bId = b.last("welcome")!.you;
+    // the first drop moves the alarm earlier (lobby prune in 60 s): one alarm row + the state with it
+    await r.shell.close(b);
+    b.close(1006);
+    const afterFirstDrop = r.ctx.storage.rowsWritten;
+    expect(r.ctx.storage.alarm).toBe(r.clock.now + 60_000);
+    // 25 reconnect cycles, 2 s apart (30 a minute, the per-IP allowance): no row at all
+    for (let i = 0; i < 25; i++) {
+      r.clock.now += 1_000;
+      a.hb = r.clock.now;
+      b = await r.join("a:b", "Blake");
+      expect(b.last("welcome")!.you).toBe(bId);
+      r.clock.now += 1_000;
+      await r.shell.close(b);
+      b.close(1006);
+    }
+    expect(r.ctx.storage.rowsWritten).toBe(afterFirstDrop);
+    // the early alarm finds nothing due (Blake dropped 1 s ago) and is set again: 2 rows per window
+    a.hb = r.clock.now + 10_000;
+    await r.tick(10_000);
+    expect(r.ctx.storage.rowsWritten - afterFirstDrop).toBeLessThanOrEqual(2);
+    expect(r.shell.state!.players.map((p) => p.id)).toContain(bId);
+    // and the lobby prune still happens 60 s after the last drop
+    a.hb = r.clock.now + 60_000;
+    await r.tick(60_000);
+    expect(r.shell.state!.players.map((p) => p.id)).not.toContain(bId);
+  });
+
+  it("hibernation after an UNWRITTEN reconnect: the socket's attachment restores the connection", async () => {
+    const r = rig();
+    const a = await r.join("u:host", "Avery", true);
+    const b = await r.join("a:b", "Blake");
+    await r.shell.close(b);
+    b.close(1006);
+    const writes = r.ctx.storage.rowsWritten;
+    r.clock.now += 2_000;
+    const b2 = await r.join("a:b", "Blake");
+    expect(r.ctx.storage.rowsWritten).toBe(writes); // not written: storage still says Blake is offline
+    expect((r.ctx.storage.map.get("state") as { players: { name: string; offlineSince: number | null }[] }).players[1].offlineSince).not.toBeNull();
+    const before = a.sent.length;
+    await r.rehydrate();
+    expect(a.sent.length).toBe(before); // a plain wake re-broadcasts nothing
+    const blake = r.shell.state!.players.find((p) => p.key === "a:b")!;
+    expect(blake.conn).not.toBeNull();
+    expect(blake.offlineSince).toBeNull();
+    // the new socket still acts as Blake (not an orphan)
+    r.clock.now += 1_000;
+    await r.send(b2, { type: "rename", name: "Blake Two" });
+    expect(r.shell.state!.players.find((p) => p.key === "a:b")!.name).toBe("Blake Two");
+    expect(a.msgs().slice(before).map((m) => m.type)).toEqual(["players"]);
+    // a real restart after the same unwritten reconnect: everyone offline
+    r.ctx.restart();
+    await r.rehydrate();
+    expect(r.shell.state!.players.every((p) => p.conn === null && p.offlineSince !== null)).toBe(true);
+  });
+
+  it("units are charged to the socket's IP bucket; an address over its daily share is closed with 4029", async () => {
+    const charged = new Map<string, number>();
+    let over = false;
+    const ctx = new FakeCtx();
+    const shell = new OpenHouseShell(ctx, {
+      now: () => T0,
+      id: (() => {
+        let n = 0;
+        return () => `id${++n}`;
+      })(),
+      dealer: fixtureDealer(),
+      persistResults: false,
+      env: "test",
+      count: (u, ipb) => void (ipb && charged.set(ipb, (charged.get(ipb) ?? 0) + u)),
+      ipOver: (ipb) => over && ipb === "abcde",
+    });
+    const a = new FakeWs();
+    await shell.connect(a, { code: "K7Q4XM", pk: "u:host", name: "Avery", si: true, host: true }, true, "abcde");
+    const b = new FakeWs();
+    await shell.connect(b, { code: "K7Q4XM", pk: "a:b", name: "Blake", si: false, host: false }, true, "12345");
+    await shell.message(a, JSON.stringify({ type: "rename", name: "Avery B" }));
+    expect(charged.get("abcde")).toBeGreaterThan(2); // its connect's rows + its rename's row + 1/20
+    expect(charged.get("12345")).toBeGreaterThan(0.99);
+    over = true;
+    await shell.message(b, JSON.stringify({ type: "ping", t: 1 }));
+    expect(b.closedWith).toBeNull();
+    await shell.message(a, JSON.stringify({ type: "ping", t: 1 }));
+    expect(a.closedWith).toMatchObject({ code: CLOSE.rateLimited, reason: "daily limit" });
+  });
+
   it("the kill switch / soft fuse refuses NEW open houses only", async () => {
     const r = rig();
     const ws = await r.join("u:host", "Avery", true, false);

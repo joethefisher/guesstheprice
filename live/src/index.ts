@@ -4,7 +4,7 @@
  * all Node-testable. Deployed as `gtp-live-staging` (workers.dev) only; see README.md.
  */
 import { DurableObject } from "cloudflare:workers";
-import { route, type RouterEnv } from "./router";
+import { ipDailyCap, route, type RouterEnv } from "./router";
 import { OpenHouseShell, type CtxLike, type WsLike } from "./shell";
 import { FixtureDealer, HttpDealer, type Dealer, type FixtureHouse } from "./dealer";
 import { FUSE_DEFAULT, FuseClient, FuseCounter, type FuseStorageLike } from "./fuse";
@@ -55,13 +55,15 @@ export class OpenHouseServer extends DurableObject<Env> {
       dealer: makeDealer(env),
       persistResults: env.PERSIST_RESULTS === "1",
       env: env.BUILD ?? "dev",
-      count: (n) => {
-        doFuse.count(n);
+      count: (n, ipb) => {
+        doFuse.count(n, ipb);
         // flushes only when a batch is due (fuse.ts); never blocks the game
-        ctx.waitUntil(doFuse.tripped(env.FUSE, budgetOf(env.FUSE_DAILY_BUDGET), Date.now()).then(() => undefined, () => undefined));
+        ctx.waitUntil(doFuse.tripped(env.FUSE, budgetOf(env.FUSE_DAILY_BUDGET), Date.now(), 1, ipDailyCap(env)).then(() => undefined, () => undefined));
       },
       // answered from memory unless a flush is due
-      hardTripped: () => doFuse.tripped(env.FUSE, budgetOf(env.FUSE_DAILY_BUDGET), Date.now()),
+      hardTripped: () => doFuse.tripped(env.FUSE, budgetOf(env.FUSE_DAILY_BUDGET), Date.now(), 1, ipDailyCap(env)),
+      // memory only: the per-bucket totals the last flush brought back
+      ipOver: (ipb) => doFuse.ipOver(ipb, ipDailyCap(env), Date.now()),
       log: (event, data) => console.log(JSON.stringify({ event, ...data })),
     });
     // heartbeats are answered by the edge without waking (or billing) the object; the answer's
@@ -81,7 +83,8 @@ export class OpenHouseServer extends DurableObject<Env> {
     }
     const pair = new WebSocketPair();
     const [client, server] = Object.values(pair);
-    await this.shell.connect(server as unknown as WsLike, player, req.headers.get("x-oh-accept-new") === "1");
+    const ipb = req.headers.get("x-oh-ipb");
+    await this.shell.connect(server as unknown as WsLike, player, req.headers.get("x-oh-accept-new") === "1", ipb && /^[0-9a-f]{5}$/.test(ipb) ? ipb : undefined);
     return new Response(null, { status: 101, webSocket: client });
   }
 

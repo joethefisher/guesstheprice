@@ -159,12 +159,38 @@ export const ListingPublic = z.object({
 });
 export type ListingPublic = z.infer<typeof ListingPublic>;
 
+// ---------------------------------------------------------------- server → client shapes
+//
+// Every server → client object schema is `.strict()`, nested ones included: a field the engine
+// adds to any frame (a score preview, a price hint) fails ServerMsg.parse until this file names it.
+// Inputs from the dealer (ListingPublic, LatLng above) stay lenient: zod strips their unknown keys
+// on parse, and the engine whitelists what it forwards (engine.toRoundListing).
+
+const LatLngOut = LatLng.strict();
+const PhotoOut = z.object({ url: z.string(), caption: z.string().nullable(), thumbnailUrl: z.string().nullable() }).strict();
+
 /**
  * What a client sees during a round: `ListingPublic` WITHOUT the real id (spec §9.1), plus an
- * opaque per-round token. Strict, so a field added to ListingPublic later can never slip into a
- * round frame without a schema change here (see engine.toRoundListing, an explicit whitelist).
+ * opaque per-round token. Declared field by field (not derived from ListingPublic), so a field
+ * added to ListingPublic later can never slip into a round frame without a change here.
  */
-export const RoundListing = ListingPublic.omit({ id: true }).extend({ roundToken: z.string() }).strict();
+export const RoundListing = z
+  .object({
+    roundToken: z.string(),
+    neighborhood: z.string().nullable(),
+    city: z.string(),
+    state: z.string(),
+    beds: z.number(),
+    baths: z.number(),
+    sqft: z.number().nullable(),
+    lotSqft: z.number().nullable(),
+    yearBuilt: z.number().nullable(),
+    yearSold: z.number().nullable(),
+    homeType: z.string().nullable(),
+    photos: z.array(PhotoOut),
+    map: z.object({ centroid: LatLngOut, zoom: z.number() }).strict().nullable(),
+  })
+  .strict();
 export type RoundListing = z.infer<typeof RoundListing>;
 
 export const PublicPlayer = z.object({
@@ -178,7 +204,7 @@ export const PublicPlayer = z.object({
   signedIn: z.boolean(),
   /** Left (explicit leave or kick) during a game: kept in the standings. */
   left: z.boolean(),
-});
+}).strict();
 export type PublicPlayer = z.infer<typeof PublicPlayer>;
 
 export const Standing = z.object({
@@ -187,7 +213,7 @@ export const Standing = z.object({
   rank: z.number().int(),
   /** Per revealed round: the score, or null when the player wasn't in that round (joined late). */
   roundScores: z.array(z.number().nullable()),
-});
+}).strict();
 export type Standing = z.infer<typeof Standing>;
 
 export const RoundResult = z.object({
@@ -196,7 +222,7 @@ export const RoundResult = z.object({
   score: z.number(),
   tier: Tier.nullable(),
   errorPct: z.number().nullable(),
-});
+}).strict();
 export type RoundResult = z.infer<typeof RoundResult>;
 
 // ---------------------------------------------------------------- client → server
@@ -227,21 +253,21 @@ export const RevealMsg = z.object({
   listingId: z.string(),
   actualPrice: z.number(),
   streetAddress: z.string(),
-  exact: LatLng.nullable(),
+  exact: LatLngOut.nullable(),
   results: z.array(RoundResult),
   standings: z.array(Standing),
   nextAt: z.number(),
-});
+}).strict();
 export type RevealMsg = z.infer<typeof RevealMsg>;
 
 export const FinalMsg = z.object({
   type: z.literal("final"),
   standings: z.array(Standing),
   rounds: z.array(
-    z.object({ n: z.number().int(), listingId: z.string(), actualPrice: z.number(), photoUrl: z.string().nullable(), results: z.array(RoundResult) }),
+    z.object({ n: z.number().int(), listingId: z.string(), actualPrice: z.number(), photoUrl: z.string().nullable(), results: z.array(RoundResult) }).strict(),
   ),
   openHouseGameId: z.string(),
-});
+}).strict();
 export type FinalMsg = z.infer<typeof FinalMsg>;
 
 export const SnapshotRound = z.object({
@@ -251,7 +277,7 @@ export const SnapshotRound = z.object({
   endsAt: z.number().nullable(),
   lockedIds: z.array(z.string()),
   myGuess: z.number().nullable(),
-});
+}).strict();
 
 export const Snapshot = z.object({
   type: z.literal("snapshot"),
@@ -267,7 +293,7 @@ export const Snapshot = z.object({
   final: FinalMsg.optional(),
   standings: z.array(Standing),
   serverNow: z.number(),
-});
+}).strict();
 export type Snapshot = z.infer<typeof Snapshot>;
 
 export const ErrorCode = z.enum([
@@ -294,11 +320,11 @@ export const ErrorCode = z.enum([
 export type ErrorCode = z.infer<typeof ErrorCode>;
 
 export const ServerMsg = z.discriminatedUnion("type", [
-  z.object({ type: z.literal("welcome"), v: z.literal(PROTOCOL_V), you: z.string(), serverNow: z.number(), snapshot: Snapshot }),
+  z.object({ type: z.literal("welcome"), v: z.literal(PROTOCOL_V), you: z.string(), serverNow: z.number(), snapshot: Snapshot }).strict(),
   Snapshot,
-  z.object({ type: z.literal("players"), players: z.array(PublicPlayer), hostId: z.string().nullable() }),
-  z.object({ type: z.literal("settings"), settings: Settings }),
-  z.object({ type: z.literal("countdown"), startsAt: z.number(), serverNow: z.number() }),
+  z.object({ type: z.literal("players"), players: z.array(PublicPlayer), hostId: z.string().nullable() }).strict(),
+  z.object({ type: z.literal("settings"), settings: Settings }).strict(),
+  z.object({ type: z.literal("countdown"), startsAt: z.number(), serverNow: z.number() }).strict(),
   z.object({
     type: z.literal("round_start"),
     n: z.number().int(),
@@ -306,15 +332,15 @@ export const ServerMsg = z.discriminatedUnion("type", [
     listing: RoundListing,
     endsAt: z.number().nullable(),
     serverNow: z.number(),
-  }),
-  z.object({ type: z.literal("locked"), playerId: z.string(), n: z.number().int() }),
+  }).strict(),
+  z.object({ type: z.literal("locked"), playerId: z.string(), n: z.number().int() }).strict(),
   RevealMsg,
   FinalMsg,
-  z.object({ type: z.literal("emote"), playerId: z.string(), emote: EmoteId }),
-  z.object({ type: z.literal("host"), hostId: z.string().nullable() }),
-  z.object({ type: z.literal("kicked") }),
-  z.object({ type: z.literal("error"), code: ErrorCode, message: z.string() }),
-  z.object({ type: z.literal("pong"), t: z.number(), serverNow: z.number() }),
+  z.object({ type: z.literal("emote"), playerId: z.string(), emote: EmoteId }).strict(),
+  z.object({ type: z.literal("host"), hostId: z.string().nullable() }).strict(),
+  z.object({ type: z.literal("kicked") }).strict(),
+  z.object({ type: z.literal("error"), code: ErrorCode, message: z.string() }).strict(),
+  z.object({ type: z.literal("pong"), t: z.number(), serverNow: z.number() }).strict(),
 ]);
 export type ServerMsg = z.infer<typeof ServerMsg>;
 
