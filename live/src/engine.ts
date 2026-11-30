@@ -387,6 +387,13 @@ function roster(s: EngineState): PlayerRec[] {
 
 export function reduce(prev: EngineState, ev: EngineEvent, now: number): Step {
   const c: Ctx = { s: structuredClone(prev), fx: [], now };
+  // A load puts every live socket back on its player and settles presence BEFORE any timer
+  // fires: the stored timers were set for the stored roster, and a reconnect is not written, so
+  // firing them first would prune (or replace) a player who is connected right now.
+  if (ev.type === "resume" && !c.s.expired) {
+    onResume(c, ev.live);
+    settle(c);
+  }
   // deadlines that passed before this event happened fire first (the event is later in time)
   fireDue(c);
   if (c.s.expired) {
@@ -404,8 +411,7 @@ export function reduce(prev: EngineState, ev: EngineEvent, now: number): Step {
       onDisconnect(c, ev.conn);
       break;
     case "resume":
-      onResume(c, ev.live);
-      break;
+      break; // done above, before the timers
     case "msg":
       onMsg(c, ev.conn, ev.msg);
       break;
@@ -645,7 +651,10 @@ function onDisconnect(c: Ctx, conn: string): void {
 /**
  * After a load: players with an open socket are connected on it; everyone else is offline. A
  * player whose offline time was stored keeps it (it is the earlier, conservative one); a player
- * stored as online but without a socket now went offline at the latest now.
+ * stored as online but without a socket went offline at the latest now, and is dated now. The
+ * shell writes that date at once (shell.ts persist: a drop storage doesn't know about), so the
+ * next wake finds it stored: the prune / idle deadlines run from it instead of being re-dated on
+ * every wake, and peers get one `players` frame about it, not one per wake.
  */
 function onResume(c: Ctx, live: { conn: string; playerId: string }[]): void {
   const s = c.s;

@@ -186,10 +186,11 @@ the fuse for everyone: it takes five. A bucket is 20 bits of a keyed daily HMAC 
 (`router.ipBucket`), ~4,000 IPv4 addresses per bucket, so the fuse row never holds an IP (spec §9.7).
 Couch play is fine: a 12-player 20-round game from one network is ≈ 400 units.
 
-**Socket churn costs only its requests.** A drop or a reconnect of a known player writes no row: the
-shell writes storage only when the durable part of the state changes (`engine.durableView`) or the
-alarm has to move *earlier*; an alarm that fires early is just set again, and a hibernation wake
-rebuilds who is connected from the sockets' attachments (`resume`). `test/unit/churn.test.ts`
+**Socket churn costs only its requests.** A reconnect, or a re-drop of a player storage already has
+offline, writes no row: the shell writes storage only when the durable part of the state changes
+(`engine.durableView`), the alarm has to move *earlier*, or a player goes offline whom storage still
+has online; an alarm that fires early is just set again, and a hibernation wake rebuilds who is
+connected from the sockets' attachments (`resume`). `test/unit/churn.test.ts`
 replays the review's case (one ticket-holder reconnecting 30×/min, the per-IP allowance) for a full
 UTC day through router + DO + fuse: before, ~6 units a reconnect (180/min, the 5,000 hard level in
 28 min); now ~2.5 (2 requests + the fuse's own batching), no DO row per reconnect (≤ 3 per 60 s
@@ -200,6 +201,16 @@ Caveats: a pending batch is lost if its isolate is evicted (the DO side flushes 
 for everyone) but do bill Worker requests (above). After a hibernation wake, an unwritten re-drop
 keeps the earlier stored offline time, so a lobby prune or host hand-over can come early by at most
 the time since the first drop of that window.
+
+**Hibernation wakes** (review 2; `test/unit/hibernation.test.ts` evicts the object after every
+event, `test/integration/hibernation.test.ts` runs it on workerd). A wake first puts every live
+socket back on its player and settles presence, and only then fires due timers: a stored lobby
+prune or host check from a refresh whose reconnect wasn't written must not hit a player who is
+connected. A player the wake finds without a socket (storage has them online: the close event
+never came, e.g. a restart) is dated at that wake and written at once, so the prune and idle
+deadlines run from it and peers get one `players` frame, not one per wake. Before, each wake
+re-dated the drop unwritten: an abandoned lobby woke every minute forever, 4,320 units a day. Now
+an abandoned lobby costs 16 units in all (4 wakes: found empty, two prunes, expiry 2 h later).
 
 ## Exposure: unauthenticated requests and the shared allowance
 

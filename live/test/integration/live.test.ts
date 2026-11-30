@@ -5,90 +5,16 @@
  * revealed by the Durable Object alarm when the 10 s timer expires. Every frame on the wire is
  * validated against the protocol, and no frame before a reveal carries that round's answer.
  */
-import { afterAll, describe, expect, inject, it } from "vitest";
+import { afterAll, describe, expect, it } from "vitest";
 import WebSocket from "ws";
-import { ServerMsg, CLOSE } from "../../src/protocol";
+import { CLOSE } from "../../src/protocol";
 import { signTicket } from "../../src/ticket";
 import { generateCode } from "../../src/codes";
+import { BASE, Client, LOCAL, SECRET, WS_BASE, closeAll } from "./client";
 
-const BASE = inject("liveUrl");
-const SECRET = inject("tokenSecret");
-const LOCAL = inject("local");
-const WS_BASE = BASE.replace(/^http/, "ws");
-const ORIGIN = "http://localhost:3000";
+const ORIGIN_EVIL = "https://evil.example";
 
-type Msg = ServerMsg;
-const open: Client[] = [];
-
-class Client {
-  ws!: WebSocket;
-  frames: { at: number; msg: Msg; raw: string }[] = [];
-  heartbeats = 0;
-  closed: { code: number; reason: string } | null = null;
-  invalid: string[] = [];
-  private waiters: (() => void)[] = [];
-
-  static async connect(code: string, pk: string, name: string, opts: { host?: boolean; token?: string; origin?: string } = {}): Promise<Client> {
-    const c = new Client();
-    const now = Math.floor(Date.now() / 1000);
-    const token = opts.token ?? (await signTicket({ v: 1, code, pk, name, si: pk.startsWith("u:"), host: opts.host, iat: now, exp: now + 600 }, SECRET));
-    c.ws = new WebSocket(`${WS_BASE}/parties/open-house/${code}?token=${encodeURIComponent(token)}`, { headers: { origin: opts.origin ?? ORIGIN } });
-    c.ws.on("message", (d) => {
-      const raw = d.toString();
-      if (raw === "h") {
-        c.heartbeats++;
-        c.wake();
-        return;
-      }
-      const parsed = ServerMsg.safeParse(JSON.parse(raw));
-      if (!parsed.success) c.invalid.push(raw);
-      c.frames.push({ at: Date.now(), msg: JSON.parse(raw) as Msg, raw });
-      c.wake();
-    });
-    c.ws.on("close", (code, reason) => {
-      c.closed = { code, reason: reason.toString() };
-      c.wake();
-    });
-    c.ws.on("error", () => c.wake());
-    open.push(c);
-    return c;
-  }
-
-  private wake() {
-    const w = this.waiters;
-    this.waiters = [];
-    for (const f of w) f();
-  }
-
-  send(m: unknown) {
-    this.ws.send(JSON.stringify(m));
-  }
-
-  async until<T>(pick: () => T | undefined | null | false, what: string, ms = 20_000): Promise<T> {
-    const end = Date.now() + ms;
-    for (;;) {
-      const v = pick();
-      if (v) return v;
-      if (Date.now() > end) throw new Error(`timeout waiting for ${what}; last frames: ${this.frames.slice(-4).map((f) => f.raw.slice(0, 160)).join(" | ")}; closed=${JSON.stringify(this.closed)}`);
-      await new Promise<void>((r) => {
-        this.waiters.push(r);
-        setTimeout(r, 250);
-      });
-    }
-  }
-
-  next<T extends Msg["type"]>(type: T, pred: (m: Extract<Msg, { type: T }>) => boolean = () => true, ms?: number) {
-    return this.until(() => this.frames.map((f) => f.msg).find((m): m is Extract<Msg, { type: T }> => m.type === type && pred(m as Extract<Msg, { type: T }>)), type, ms);
-  }
-
-  closeWait() {
-    return this.until(() => this.closed, "close");
-  }
-}
-
-afterAll(() => {
-  for (const c of open) if (c.ws.readyState === WebSocket.OPEN) c.ws.close();
-});
+afterAll(closeAll);
 
 describe(`live game server @ ${BASE}`, () => {
   it("health", async () => {
@@ -204,7 +130,7 @@ describe(`live game server @ ${BASE}`, () => {
     const mal = await Client.connect("BAD-CODE", "a:x", "Xavi");
     expect((await mal.closeWait()).code).toBe(CLOSE.gone);
     const status = await new Promise<number>((res) => {
-      const ws = new WebSocket(`${WS_BASE}/parties/open-house/${code}?token=x`, { headers: { origin: "https://evil.example" } });
+      const ws = new WebSocket(`${WS_BASE}/parties/open-house/${code}?token=x`, { headers: { origin: ORIGIN_EVIL } });
       ws.on("unexpected-response", (_req, r) => res(r.statusCode ?? 0));
       ws.on("open", () => res(101));
       ws.on("error", () => {});
