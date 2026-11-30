@@ -57,12 +57,18 @@ export async function metroColumnPresent(db: Db): Promise<boolean> {
   return Number(r[0]?.n ?? 0) > 0;
 }
 
+/** Postgres's own answer for the current transaction: "on" | "off" (or "?" if the row is missing). */
+export async function showTransactionReadOnly(tx: Tx): Promise<string> {
+  const ro = await tx.$queryRaw<{ transaction_read_only: string }[]>`SHOW transaction_read_only`;
+  return ro[0]?.transaction_read_only ?? "?";
+}
+
 /** Must be the first statement in the transaction. Throws unless Postgres confirms read-only. */
 export async function enforceReadOnly(tx: Tx): Promise<void> {
   await tx.$executeRawUnsafe("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY");
-  const ro = await tx.$queryRaw<{ transaction_read_only: string }[]>`SHOW transaction_read_only`;
-  if (ro[0]?.transaction_read_only !== "on") {
-    throw new Error(`refusing to run: transaction_read_only = ${ro[0]?.transaction_read_only ?? "?"}`);
+  const value = await showTransactionReadOnly(tx);
+  if (value !== "on") {
+    throw new Error(`refusing to run: transaction_read_only = ${value}`);
   }
 }
 
@@ -120,7 +126,13 @@ export async function runMetroBackfill(db: PrismaClient, opts: BackfillOptions):
     await db.$transaction(
       async (tx) => {
         await enforceReadOnly(tx);
-        res.readOnlyVerified = true;
+        // The flag is Postgres's answer, re-read here: never inferred from having
+        // called enforceReadOnly. Fail closed: no scan unless it says "on".
+        const readOnly = await showTransactionReadOnly(tx);
+        res.readOnlyVerified = readOnly === "on";
+        if (!res.readOnlyVerified) {
+          throw new Error(`refusing to run: transaction_read_only = ${readOnly} (dry run must be read-only)`);
+        }
         res.columnPresent = await metroColumnPresent(tx);
         let cursor = res.lastCursor;
         while (res.batches < maxBatches) {

@@ -7,7 +7,8 @@
  *
  * The database must already be migrated to this branch (prisma migrate
  * deploy). The suite TRUNCATEs "Listing" (CASCADE) and creates/drops a
- * scratch schema, so it refuses any host other than localhost/127.0.0.1.
+ * scratch schema, so it refuses unless BOTH the host is localhost/127.0.0.1
+ * AND the database name contains test, local or rehearsal.
  */
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { PrismaClient } from "@prisma/client";
@@ -19,12 +20,37 @@ import type { MirroredListing } from "../../ingestion/types";
 
 const URL_ = process.env.M2_TEST_DATABASE_URL;
 
-function assertLocal(url: string) {
-  const host = new URL(url).hostname;
+/** The TRUNCATE guard: both conditions, never either. Its tests below run without a database. */
+function assertLocalTestDb(url: string) {
+  const u = new URL(url);
+  const host = u.hostname;
+  const dbName = decodeURIComponent(u.pathname.replace(/^\//, ""));
   if (host !== "127.0.0.1" && host !== "localhost") {
     throw new Error(`M2_TEST_DATABASE_URL must point at a local database, got host ${host}`);
   }
+  if (!/test|local|rehearsal/i.test(dbName)) {
+    throw new Error(
+      `M2_TEST_DATABASE_URL database name must contain test, local or rehearsal, got "${dbName}"`,
+    );
+  }
 }
+
+describe("assertLocalTestDb (the TRUNCATE guard)", () => {
+  it("accepts a local host with a test database name", () => {
+    expect(() => assertLocalTestDb("postgresql://postgres@127.0.0.1:54340/m2_test")).not.toThrow();
+    expect(() => assertLocalTestDb("postgresql://postgres@localhost:5432/pricetag_local")).not.toThrow();
+    expect(() => assertLocalTestDb("postgresql://postgres@127.0.0.1:5432/m2_rehearsal")).not.toThrow();
+  });
+
+  it("refuses a local host whose database name isn't a test database", () => {
+    expect(() => assertLocalTestDb("postgresql://postgres@127.0.0.1:5432/postgres")).toThrow(/database name/);
+    expect(() => assertLocalTestDb("postgresql://postgres@localhost:5432/pricetag")).toThrow(/database name/);
+  });
+
+  it("refuses a remote host even with a test-looking database name", () => {
+    expect(() => assertLocalTestDb("postgresql://u:p@db.example.supabase.co:5432/m2_test")).toThrow(/local database/);
+  });
+});
 
 // Representative address mix (prod-like): metro cores, ZIP-only matches,
 // name clashes across states, unmapped cities, unplayable rows.
@@ -95,7 +121,7 @@ describe.skipIf(!URL_)("backfill-metro + persist on a local Postgres", () => {
   let expectedWrites = 0;
 
   beforeAll(async () => {
-    assertLocal(URL_!);
+    assertLocalTestDb(URL_!);
     db = new PrismaClient({ datasources: { db: { url: URL_! } } });
     total = await seed(db);
     expectedWrites = (await allRows(db)).filter((r) => resolveMetro(r) !== null).length;

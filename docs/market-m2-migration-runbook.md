@@ -80,7 +80,11 @@ rolled back.
 
 `SET lock_timeout = '5s'` bounds only the wait to *acquire* each lock, not how
 long it is held. Queries that arrive while the migration waits queue behind
-it. Worst case: ≤ 5 s of waiting per lock, plus milliseconds of hold.
+it. The waits add up: `Listing` is already locked (from its `ALTER`) while the
+migration waits up to 5 s more for `Game`. Worst case, reads on `Listing` block
+**~10 s** (5 s queued behind the `Listing` wait, then 5 s held during the `Game`
+wait), reads on `Game` up to 5 s, plus milliseconds of hold. A timeout on
+either lock rolls everything back.
 
 **STOP rule.** Re-count immediately before step 2. Don't trust the numbers
 above, because M4 ingest grows `Listing`:

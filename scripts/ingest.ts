@@ -9,6 +9,7 @@
  */
 
 import { runFull } from "../src/lib/ingestion/orchestrator";
+import { ingestFailureReason } from "../src/lib/ingestion/exit-status";
 
 function getArg(name: string): string | undefined {
   const arg = process.argv.find((a) => a.startsWith(`--${name}=`));
@@ -25,15 +26,12 @@ runFull({
   dryRun,
 })
   .then((stats) => {
-    // Fetching zero listings across every market is never a legitimate
-    // outcome — it means the API rejected us (lapsed subscription, bad
-    // key, quota). Exit non-zero so the scheduled CI run goes red instead
-    // of silently "succeeding" every week with nothing ingested.
-    if (stats.listingsFound === 0) {
-      console.error(
-        "Ingestion fetched 0 listings across all markets — treating as failure. " +
-          "Check the fetch-stage errors above (e.g. RapidAPI 403 'not subscribed').",
-      );
+    // Found nothing (API rejected us) or persisted nothing (every write
+    // failed) is never a legitimate outcome. Exit non-zero so the scheduled
+    // CI run goes red instead of silently "succeeding" with nothing ingested.
+    const failure = ingestFailureReason(stats, { dryRun });
+    if (failure) {
+      console.error(failure);
       process.exit(1);
     }
     console.log("Ingestion complete.");
