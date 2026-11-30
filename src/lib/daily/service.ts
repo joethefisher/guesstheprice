@@ -32,15 +32,23 @@ export interface DailyResult {
   exact?: { lat: number; lng: number } | null;
 }
 
-export interface DailyStorage {
-  version: 1;
+/**
+ * The streak/stats fields shared by localStorage (`DailyStorage`) and the
+ * server row (`UserDailyProgress`). `R` is the stored `lastResult` shape:
+ * `DailyResult` (v1, single house) today; v2 (seven houses) adds `v: 2`.
+ */
+export interface DailyProgress<R = unknown> {
   lastPlayedDateET: string | null;
-  lastResult: DailyResult | null;
+  lastResult: R | null;
   currentStreak: number;
   bestStreak: number;
   played: number;
   history: (number | null)[];           // last 35 days oldest→newest; null = missed
   distribution: Record<AccuracyBucket, number>;
+}
+
+export interface DailyStorage extends DailyProgress<DailyResult> {
+  version: 1;
 }
 
 // ─── Date helpers ─────────────────────────────────────────────────────────────
@@ -57,7 +65,15 @@ export function getTodayET(): string {
 
 /** Returns the previous day in ET as YYYY-MM-DD. */
 export function getYesterdayET(): string {
-  const d = new Date(getTodayET() + "T00:00:00Z");
+  return previousDayET(getTodayET());
+}
+
+/** The calendar day before `dateET` (YYYY-MM-DD). Pure; throws on a malformed date. */
+export function previousDayET(dateET: string): string {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(dateET)) {
+    throw new TypeError(`previousDayET: expected YYYY-MM-DD, got ${JSON.stringify(dateET)}`);
+  }
+  const d = new Date(dateET + "T00:00:00Z");
   d.setUTCDate(d.getUTCDate() - 1);
   return d.toISOString().slice(0, 10);
 }
@@ -184,6 +200,74 @@ export function checkMilestone(
   return null;
 }
 
+/** What a day's result contributes to the stats: 0–100 accuracy and its bucket. */
+export interface DayScore {
+  accuracy: number;
+  bucket: AccuracyBucket;
+}
+
+export type ApplyOutcome =
+  | "first_play"     // never played before: streak = currentStreak + 1
+  | "continued"      // last played yesterday: streak + 1
+  | "gap_reset"      // missed a day (or any other date): streak = 1
+  | "already_played"; // last played today: no-op, nothing is counted twice
+
+/**
+ * Pure streak/stats update for one completed day. Shared by the client
+ * (`recordResult`, localStorage) and, from D2, the server (UserDailyProgress
+ * in the completion transaction), so both compute streaks identically.
+ *
+ * The math is exactly the legacy `recordResult` math. The one addition is
+ * the same-day guard: replaying a day that is already recorded returns the
+ * input unchanged (`applied: false`) instead of counting it twice. The
+ * daily page never reaches that case (it routes to "locked" when
+ * lastPlayedDateET === today), so client behaviour is unchanged.
+ *
+ * Streak unit is "ET days", so it carries straight across the 1 → 7 house
+ * cutover (spec §4.4). `todayET` is passed in (no clock reads) so the server
+ * can credit an attempt to the attempt's day.
+ */
+export function applyDailyResult<P extends DailyProgress>(
+  progress: P,
+  result: NonNullable<P["lastResult"]> & DayScore,
+  todayET: string,
+): { progress: P; applied: boolean; outcome: ApplyOutcome } {
+  if (progress.lastPlayedDateET === todayET) {
+    return { progress, applied: false, outcome: "already_played" };
+  }
+  const yesterdayET = previousDayET(todayET);
+
+  // Compute new streak
+  const firstPlay = progress.lastPlayedDateET === null;
+  const streakContinues = firstPlay || progress.lastPlayedDateET === yesterdayET;
+  const newStreak = streakContinues ? progress.currentStreak + 1 : 1;
+  const newBest = Math.max(progress.bestStreak, newStreak);
+
+  // Append to 35-day history (shift oldest off front)
+  const newHistory = [...progress.history.slice(1), result.accuracy];
+
+  // Update distribution (spread keeps any extra keys a legacy row carries)
+  const newDist = { ...progress.distribution };
+  newDist[result.bucket] = (newDist[result.bucket] ?? 0) + 1;
+
+  const updated: P = {
+    ...progress,
+    lastPlayedDateET: todayET,
+    lastResult: result,
+    currentStreak: newStreak,
+    bestStreak: newBest,
+    played: progress.played + 1,
+    history: newHistory,
+    distribution: newDist,
+  };
+
+  return {
+    progress: updated,
+    applied: true,
+    outcome: firstPlay ? "first_play" : streakContinues ? "continued" : "gap_reset",
+  };
+}
+
 /**
  * Persists a daily result to localStorage and returns updated storage.
  */
@@ -191,36 +275,83 @@ export function recordResult(
   storage: DailyStorage,
   result: DailyResult
 ): DailyStorage {
-  const todayET = getTodayET();
-  const yesterdayET = getYesterdayET();
-
-  // Compute new streak
-  const streakContinues =
-    storage.lastPlayedDateET === null ||
-    storage.lastPlayedDateET === yesterdayET;
-  const newStreak = streakContinues ? storage.currentStreak + 1 : 1;
-  const newBest = Math.max(storage.bestStreak, newStreak);
-
-  // Append to 35-day history (shift oldest off front)
-  const newHistory = [...storage.history.slice(1), result.accuracy];
-
-  // Update distribution
-  const newDist = { ...storage.distribution };
-  newDist[result.bucket] = (newDist[result.bucket] ?? 0) + 1;
-
-  const updated: DailyStorage = {
-    ...storage,
-    lastPlayedDateET: todayET,
-    lastResult: result,
-    currentStreak: newStreak,
-    bestStreak: newBest,
-    played: storage.played + 1,
-    history: newHistory,
-    distribution: newDist,
-  };
-
+  const { progress: updated } = applyDailyResult(storage, result, getTodayET());
   saveStorage(updated);
   return updated;
+}
+
+const ACCURACY_BUCKETS: readonly AccuracyBucket[] = ["90+", "80", "70", "60", "50", "<50"];
+
+/** Minimal structural view of a `UserDailyProgress` row (JSON columns untyped). */
+export interface DailyProgressRow {
+  lastPlayedDateET: string | null;
+  lastResult: unknown;
+  currentStreak: number;
+  bestStreak: number;
+  played: number;
+  history: unknown;
+  distribution: unknown;
+}
+
+/** Length of the `history` window (spec §4.4: 35 × accuracy, oldest→newest). */
+export const HISTORY_DAYS = 35;
+
+/**
+ * Reads a persisted progress row into `DailyProgress`, tolerating legacy or
+ * partial JSON: missing buckets become 0, extra numeric buckets are kept,
+ * non-numeric history entries become null, and history is normalised to
+ * exactly `HISTORY_DAYS` entries (left-padded with null = "missed" when
+ * shorter, e.g. the DB default `[]`; only the newest 35 kept when longer;
+ * a non-array history becomes 35 nulls). `lastResult` passes through
+ * untouched (readers branch on its version). Pure; not wired into any
+ * route in D1.
+ */
+export function progressFromRow(row: DailyProgressRow): DailyProgress<unknown> {
+  const entries = Array.isArray(row.history)
+    ? row.history
+        .slice(-HISTORY_DAYS)
+        .map((v) => (typeof v === "number" && Number.isFinite(v) ? v : null))
+    : [];
+  const history: (number | null)[] = [
+    ...Array<null>(HISTORY_DAYS - entries.length).fill(null),
+    ...entries,
+  ];
+
+  const distribution = Object.fromEntries(ACCURACY_BUCKETS.map((b) => [b, 0])) as Record<
+    AccuracyBucket,
+    number
+  >;
+  if (row.distribution && typeof row.distribution === "object" && !Array.isArray(row.distribution)) {
+    for (const [k, v] of Object.entries(row.distribution as Record<string, unknown>)) {
+      if (typeof v === "number" && Number.isFinite(v)) {
+        (distribution as Record<string, number>)[k] = v;
+      }
+    }
+  }
+
+  return {
+    lastPlayedDateET: row.lastPlayedDateET,
+    lastResult: row.lastResult ?? null,
+    currentStreak: row.currentStreak,
+    bestStreak: row.bestStreak,
+    played: row.played,
+    history,
+    distribution,
+  };
+}
+
+/**
+ * Version of a stored `lastResult`: 1 = legacy single-house `DailyResult`
+ * (no `v` field), 2 = seven-house (`v: 2`), null = absent or unrecognised.
+ */
+export function dailyResultVersion(lastResult: unknown): 1 | 2 | null {
+  if (!lastResult || typeof lastResult !== "object" || Array.isArray(lastResult)) return null;
+  const r = lastResult as Record<string, unknown>;
+  if (r.v === 2) return 2;
+  if (r.v === undefined && typeof r.accuracy === "number" && typeof r.dailyNumber === "number") {
+    return 1;
+  }
+  return null;
 }
 
 /**

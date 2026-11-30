@@ -85,8 +85,10 @@ model Game {
   id              String    @id @default(cuid())
   sessionId       String
   userId          String?
+  // "freeplay" (legacy 5-round), "free" (endless), "daily", later "openhouse"
   gameType        String    @default("freeplay")
-  totalRounds     Int       @default(5)
+  // null = open endless free session (only written once free endless ships)
+  totalRounds     Int?      @default(5)
   startedAt       DateTime  @default(now())
   completedAt     DateTime?
   totalScore      Int?
@@ -101,6 +103,21 @@ model Game {
   bestRoundAcc    Float?
   durationMs      Int?
 
+  // ── Daily (gameType "daily"), spec daily-7-and-distribution §4.1 ──
+  // All nullable or constant-default, so freeplay rows are unaffected.
+  dailyNumber        Int?
+  dailySet           DailySet? @relation(fields: [dailyNumber], references: [dailyNumber])
+  // "u:<userId>" | "a:<pid>" (src/lib/identity.ts); set for daily (and Open House later)
+  playerKey          String?
+  // false = excluded from the daily distribution
+  counted            Boolean   @default(true)
+  // "ip_cap" | "staff" | "test" | "dup_after_claim"
+  excludeReason      String?
+  // 0..1, frozen at completion for share text
+  percentileAtFinish Float?
+  // sha256(ip|dailyNumber|IP_HASH_SALT); nulled after 30 days
+  ipHash             String?
+
   user            User?     @relation(fields: [userId], references: [id], onDelete: SetNull)
   rounds          Round[]
 
@@ -108,6 +125,28 @@ model Game {
   @@index([userId, completedAt])
   @@index([totalScore])
   @@index([userId, avgAccuracy])
+  // One attempt per (day, player). Postgres NULLs don't collide, so
+  // freeplay rows (dailyNumber/playerKey null) are unaffected.
+  @@unique([dailyNumber, playerKey])
+  // Histogram + percentile reads.
+  @@index([dailyNumber, counted, completedAt, totalScore])
+}
+
+// The frozen 7-house set for one daily. Written once per day by the first
+// request (INSERT ... ON CONFLICT DO NOTHING), never updated.
+model DailySet {
+  // live days = getDailyNumber(); staff preview = 1_000_000 + n
+  dailyNumber Int      @id
+  dateET      String
+  // 7 listing ids, in play order
+  listingIds  String[]
+  // listPrice snapshot. SERVER-ONLY: never serialize to a client; always
+  // read DailySet with an explicit `select`.
+  answers     Int[]
+  // 2 = HMAC seven-house
+  seedVersion Int
+  createdAt   DateTime @default(now())
+  games       Game[]
 }
 
 model Round {
