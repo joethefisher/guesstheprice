@@ -24,12 +24,14 @@ export function LandingClient({
   topScorer,
   recentStats,
   revealDemo,
+  dailyNumber,
 }: {
   heroPhotoUrl: string | null;
   heroLocation: HeroLocation | null;
   topScorer: TopScorer | null;
   recentStats: RecentStats;
   revealDemo: RevealDemoHouse[];
+  dailyNumber?: number | null;
 }) {
   const router = useRouter();
   useEffect(() => {
@@ -45,6 +47,7 @@ export function LandingClient({
       topScorer={topScorer}
       recentStats={recentStats}
       revealDemo={revealDemo}
+      dailyNumber={dailyNumber}
       onPlay={() => router.push("/play")}
       onDaily={() => router.push("/daily")}
       onLeaderboard={() => router.push("/leaderboard")}

@@ -1,6 +1,7 @@
 import { LandingClient } from "@/components/LandingClient";
 import { getRecentStats } from "@/lib/landing-stats";
 import { getHeroPool, getTopScorer, getRevealDemo } from "@/lib/landing-data";
+import { getDailyNumber } from "@/lib/daily/service";
 export type { RecentStats } from "@/lib/landing-stats";
 
 // ISR — page is regenerated at most once per 60s. Cuts TTFB from ~600-1200ms
@@ -32,6 +33,7 @@ export default async function HomePage() {
       topScorer={topScorer}
       recentStats={recentStats}
       revealDemo={revealDemo}
+      dailyNumber={getDailyNumber()}
     />
   );
 }

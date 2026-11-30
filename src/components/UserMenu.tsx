@@ -11,19 +11,27 @@ interface Props {
   variant?: "dark" | "light";
 }
 
+const SIGN_IN_STYLE = { minHeight: 40, padding: "8px 14px", fontSize: 13 } as const;
+
 export function UserMenu(_props: Props = {}) {
   const { data: session, status } = useSession();
   const router = useRouter();
 
+  // While the session loads, hold the signed-out button's exact width (an
+  // invisible copy), so "Sign in" landing late doesn't push the nav sideways.
   if (status === "loading") {
-    return <div style={{ width: 72, height: 36 }} />;
+    return (
+      <span className="btn btn-secondary invisible" style={SIGN_IN_STYLE} aria-hidden="true">
+        Sign in
+      </span>
+    );
   }
 
   if (!session) {
     return (
       <button
         className="btn btn-secondary"
-        style={{ minHeight: 40, padding: "8px 14px", fontSize: 13 }}
+        style={SIGN_IN_STYLE}
         onClick={() => router.push("/auth/signin")}
       >
         Sign in

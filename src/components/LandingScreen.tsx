@@ -9,7 +9,7 @@ import { useHomeDemo, HomeSign, type DemoHouse } from "./brand/HomeSignDemo";
 import { TodayButton } from "./brand/TodayButton";
 import { useMediaQuery } from "./brand/useMediaQuery";
 import { UserMenu } from "./UserMenu";
-import { loadStorage, getTodayET } from "@/lib/daily/service";
+import { loadStorage, getTodayET, getDailyNumber } from "@/lib/daily/service";
 import type { RecentStats } from "@/app/page";
 
 const FALLBACK_HERO_URL =
@@ -55,6 +55,8 @@ interface Props {
   recentStats: RecentStats;
   /** Recent daily houses for the demo reveal (may be empty). */
   revealDemo?: DemoHouse[];
+  /** Today's daily number, shown on the TODAY'S HOUSE button. */
+  dailyNumber?: number | null;
   onPlay: () => void;
   onDaily: () => void;
   onLeaderboard: () => void;
@@ -66,7 +68,7 @@ interface Props {
  * the night-coloured TODAY'S HOUSE), and a flyer with the sign on its full
  * white post standing in a lawn band. The sign performs the reveal.
  */
-export function LandingScreen({ heroPhotoUrl, heroLocation, topScorer, recentStats, revealDemo = [], onPlay, onDaily, onLeaderboard, onSaved }: Props) {
+export function LandingScreen({ heroPhotoUrl, heroLocation, topScorer, recentStats, revealDemo = [], dailyNumber: serverDailyNumber = null, onPlay, onDaily, onLeaderboard, onSaved }: Props) {
   const demo = useHomeDemo(revealDemo);
   const desktop = useMediaQuery("(min-width: 1024px)");
   const photoUrl = demo.house?.photoUrl ?? heroPhotoUrl ?? FALLBACK_HERO_URL;
@@ -74,6 +76,8 @@ export function LandingScreen({ heroPhotoUrl, heroLocation, topScorer, recentSta
   const locationLabel = place
     ? [place.neighborhood, place.city, place.state].filter(Boolean).join(", ")
     : "Malibu, CA";
+  // The flyer strip carries "City, ST" only; the neighbourhood is in the alt.
+  const townLabel = place ? `${place.city}, ${place.state}` : "Malibu, CA";
 
   const accuracyPct = recentStats.recentAccuracy != null
     ? Math.round(recentStats.recentAccuracy * 100)
@@ -82,7 +86,11 @@ export function LandingScreen({ heroPhotoUrl, heroLocation, topScorer, recentSta
 
   // Streak on the TODAY'S HOUSE button once today's daily is played.
   const [streak, setStreak] = useState<number | null>(null);
+  // The server sends today's number (ISR, so it can lag midnight by a
+  // minute); the client corrects it on mount.
+  const [dailyNumber, setDailyNumber] = useState<number | null>(serverDailyNumber);
   useEffect(() => {
+    setDailyNumber(getDailyNumber());
     try {
       const s = loadStorage();
       if (s.lastPlayedDateET === getTodayET()) setStreak(s.currentStreak);
@@ -94,7 +102,7 @@ export function LandingScreen({ heroPhotoUrl, heroLocation, topScorer, recentSta
       {/* Top nav */}
       <header className="relative z-20 mx-auto flex max-w-[1240px] items-center justify-between px-4 pt-4 md:px-10 md:pt-6">
         <Link href="/" aria-label="Guess the Price home" className="block">
-          <Logo width={132} priority className="md:hidden" />
+          <Logo width={96} priority className="md:hidden" />
           <Logo width={188} priority className="hidden md:block" />
         </Link>
         <nav className="flex items-center gap-1 md:gap-2">
@@ -119,17 +127,19 @@ export function LandingScreen({ heroPhotoUrl, heroLocation, topScorer, recentSta
           transition={{ duration: 0.3, ease: [0.2, 0.8, 0.2, 1] }}
           className="flex flex-col lg:pt-10"
         >
-          <h1 className="m-0 max-w-[14ch] text-[30px] font-extrabold leading-[34px] tracking-[-0.01em] text-ink lg:text-[56px] lg:leading-[60px]">
+          <h1 className="m-0 text-[30px] font-extrabold leading-[34px] tracking-[-0.01em] text-ink lg:max-w-[14ch] lg:text-[56px] lg:leading-[60px]">
             Think you know what houses cost?
           </h1>
           <p className="mb-0 mt-3 max-w-[36ch] text-[16px] font-medium leading-6 text-muted lg:mt-5 lg:text-[18px] lg:leading-7">
             Real homes. Real prices. How close can you get?
           </p>
-          <div className="mt-5 flex flex-col gap-4 sm:flex-row lg:mt-8">
-            <button onClick={onPlay} className="btn btn-primary sm:flex-1 lg:flex-none lg:px-8">
+          {/* One row on every width. Below sm the buttons size to their
+              words (15px, 12px padding) so both fit a 360px screen. */}
+          <div className="mt-5 flex gap-2 sm:gap-4 lg:mt-8">
+            <button onClick={onPlay} className="btn btn-primary flex-auto max-sm:px-3 max-sm:text-[15px] max-[374px]:text-[14px] lg:flex-none lg:px-8">
               Play 5 houses
             </button>
-            <TodayButton onClick={onDaily} streak={streak} className="sm:flex-1 lg:flex-none lg:px-8" />
+            <TodayButton onClick={onDaily} streak={streak} dailyNumber={dailyNumber} className="flex-auto max-sm:gap-2 max-sm:px-3 max-sm:text-[15px] max-[374px]:text-[14px] lg:flex-none lg:px-8" />
           </div>
 
           {/* Board: today around the world (desktop shows it here; phones below the lawn) */}
@@ -160,8 +170,8 @@ export function LandingScreen({ heroPhotoUrl, heroLocation, topScorer, recentSta
               />
             </div>
             <div className="flex h-[36px] items-center justify-between px-[6px] pt-[6px]">
-              <span className="truncate text-[15px] font-extrabold text-ink">{locationLabel}</span>
-              <span className="flex-none text-xs font-semibold text-muted">{demo.house ? "Recent daily" : "Listed now"}</span>
+              <span className="truncate text-[15px] font-extrabold text-ink">{townLabel}</span>
+              <span className="hidden flex-none text-xs font-semibold text-muted sm:inline">{demo.house ? "Recent daily" : "Listed now"}</span>
             </div>
           </div>
           <div className="relative z-10 mt-3 flex justify-center lg:justify-start lg:pl-6">
