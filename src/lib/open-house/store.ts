@@ -95,11 +95,24 @@ export function upstashStore(redis: RedisLike): OpenHouseStore {
 
 let cached: { url: string; store: OpenHouseStore } | null = null;
 
-/** The Upstash-backed store, or null when Upstash isn't configured. */
+/**
+ * Local development only (`next dev` + OPEN_HOUSE_DEV_MEMORY_STORE=1, no Upstash configured):
+ * one in-process memoryStore, kept on globalThis so every route bundle shares it. Lets the
+ * end-to-end suite and local play run the real deal route without touching a real Redis.
+ * Never active in a build: `next build` / Vercel run with NODE_ENV=production.
+ */
+export function devMemoryStore(env: Record<string, string | undefined> = process.env): OpenHouseStore | null {
+  if (env.NODE_ENV !== "development" || env.OPEN_HOUSE_DEV_MEMORY_STORE !== "1") return null;
+  const g = globalThis as { __openHouseDevStore?: OpenHouseStore };
+  g.__openHouseDevStore ??= memoryStore();
+  return g.__openHouseDevStore;
+}
+
+/** The Upstash-backed store, or null when Upstash isn't configured (see devMemoryStore). */
 export function getOpenHouseStore(env: Record<string, string | undefined> = process.env): OpenHouseStore | null {
   const url = env.UPSTASH_REDIS_REST_URL;
   const token = env.UPSTASH_REDIS_REST_TOKEN;
-  if (!url || !token) return null;
+  if (!url || !token) return devMemoryStore(env);
   if (cached?.url === url) return cached.store;
   // automaticDeserialization off: values are plain strings (game ids), never JSON.
   const redis = new Redis({ url, token, automaticDeserialization: false });
