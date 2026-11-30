@@ -10,6 +10,7 @@ import { DarkIconButton, NextDailyCountdown } from "./DailyShared";
 import { Icon } from "@/components/Icons";
 import { loadStorage } from "@/lib/daily/service";
 import { useMediaQuery } from "@/components/brand/useMediaQuery";
+import { useHeroFlapSize } from "@/components/brand/useHeroFlapSize";
 
 interface Props {
   dailyNumber: number;
@@ -56,6 +57,7 @@ export function DailyIntro({
   const days = useLast14();
   const reduced = useReducedMotion();
   const desktop = useMediaQuery("(min-width: 1024px)");
+  const flapSize = useHeroFlapSize();
   // One clockwise chase when the daily page loads, then the bulbs stay on.
   const [bulbs, setBulbs] = useState<BulbState>(reduced ? "on" : "chase");
   useEffect(() => {
@@ -87,13 +89,17 @@ export function DailyIntro({
           </div>
         </header>
 
-        <div className="mt-4 grid flex-1 items-center gap-8 lg:grid-cols-[1fr_1fr] lg:items-end lg:gap-14">
+        {/* Phones: words at the top, the sign bottom-aligned so its post
+            always meets the lawn. Desktop: words and sign share one centre
+            line, and the sign stands on a tall post that runs down to the
+            lawn (clipped at the lawn line). */}
+        <div className="mt-4 flex flex-1 flex-col justify-between gap-6 lg:grid lg:grid-cols-[1fr_1fr] lg:items-center lg:gap-14 lg:overflow-hidden lg:pb-16">
           {/* Words */}
           <motion.div
             initial={{ opacity: 0, y: 10 }}
             animate={{ opacity: 1, y: 0 }}
             transition={{ duration: 0.3, ease: [0.2, 0.8, 0.2, 1] }}
-            className="text-center lg:self-center lg:text-left"
+            className="text-center lg:text-left"
           >
             <h1 className="m-0 text-[34px] font-extrabold leading-[38px] tracking-[-0.01em] text-night-ink lg:text-[56px] lg:leading-[60px]">
               One house.<br />One guess.
@@ -121,12 +127,14 @@ export function DailyIntro({
             <ForSaleSign
               night
               mount="post"
-              postHeight={desktop ? 72 : 40}
+              postHeight={desktop ? 0 : 40}
+              postFill={desktop}
               large={desktop}
+              flapSize={flapSize}
               bulbs={bulbs}
               bulbStepMs={30}
               className="w-full max-w-[360px] lg:max-w-[480px]"
-              board={<FlapBoard text="$???,???" size={desktop ? "xxl" : "xl"} label="Today's price, hidden" />}
+              board={<FlapBoard text="$???,???" size={flapSize} label="Today's price, hidden" />}
             />
           </div>
         </div>
